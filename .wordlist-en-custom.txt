@@ -1549,6 +1549,7 @@ snapshotBackupStatus
 snapshotOwnerReference
 snapshotownerreference
 snapshotted
+snapshotter
 snapshotting
 snapshottype
 soname
