@@ -21,6 +21,8 @@ ArgoCD
 Armando
 AuthQuery
 AuthQuerySecret
+AutoGrow
+AutoGrowConfiguration
 Autoscaler
 AvailableArchitecture
 AvailableArchitectures
@@ -306,6 +308,7 @@ ManagedServices
 ManasBhole
 MaxItems
 MaxLength
+MaxSize
 MetadataPropagationRule
 MetadataPropagationTarget
 MetricDescription
@@ -691,6 +694,7 @@ authQuerySecret
 authn
 authz
 autocompletion
+autogrowconfiguration
 autoscaler
 autoscalers
 autovacuum
