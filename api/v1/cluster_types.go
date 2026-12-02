@@ -1350,7 +1350,7 @@ const (
 
 	// ConditionReasonVolumeExpansionInfeasible means a volume above its
 	// autoGrow threshold has a PVC whose expansion the storage driver found
-	// infeasible: Kubernetes does not retry it
+	// infeasible: Kubernetes does not complete it
 	ConditionReasonVolumeExpansionInfeasible ConditionReason = "VolumeExpansionInfeasible"
 
 	// ConditionReasonVolumeAutoGrowResumed means no volume above its autoGrow
