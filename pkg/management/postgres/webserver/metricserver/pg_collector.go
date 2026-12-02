@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
@@ -34,6 +35,7 @@ import (
 	"github.com/cloudnative-pg/cloudnative-pg/internal/management/cache"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres"
 	m "github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres/metrics"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres/volumeusage"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres/webserver/client/local"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
 )
@@ -54,6 +56,10 @@ type Exporter struct {
 
 	// pluginCollector is used to collect metrics from plugins
 	pluginCollector m.PluginCollector
+
+	// diskPaths and statfs are used to read the filesystems of the volumes
+	diskPaths volumeusage.Paths
+	statfs    volumeusage.Statfs
 }
 
 // metrics here are related to the exporter itself, which is instrumented to
@@ -77,6 +83,7 @@ type metrics struct {
 	PgStatWalMetrics             PgStatWalMetrics
 	NodesUsed                    prometheus.Gauge
 	ReplicasDiverged             prometheus.Gauge
+	Disk                         diskMetrics
 }
 
 // PgStatWalMetrics is available from PG14+
@@ -99,6 +106,8 @@ func NewExporter(instance *postgres.Instance, pluginCollector m.PluginCollector)
 		Metrics:         newMetrics(),
 		getCluster:      clusterGetter,
 		pluginCollector: pluginCollector,
+		diskPaths:       volumeusage.DefaultPaths,
+		statfs:          syscall.Statfs,
 	}
 }
 
@@ -220,6 +229,7 @@ func newMetrics() *metrics {
 				"primary's timeline forked away from theirs. Such a replica cannot follow " +
 				"the primary and is fenced until it is rebuilt.",
 		}),
+		Disk: newDiskMetrics(),
 		PgStatWalMetrics: PgStatWalMetrics{
 			WalRecords: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 				Namespace: PrometheusNamespace,
@@ -300,6 +310,7 @@ func (e *Exporter) Describe(ch chan<- *prometheus.Desc) {
 	e.Metrics.LastAvailableBackupTimestamp.Describe(ch)
 	e.Metrics.NodesUsed.Describe(ch)
 	e.Metrics.ReplicasDiverged.Describe(ch)
+	e.Metrics.Disk.describe(ch)
 
 	if e.queries != nil {
 		e.queries.Describe(ch)
@@ -328,6 +339,7 @@ func (e *Exporter) Describe(ch chan<- *prometheus.Desc) {
 func (e *Exporter) Collect(ch chan<- prometheus.Metric) {
 	log.Debug("collecting Postgres instance metrics")
 	e.updateInstanceMetrics()
+	e.updateDiskMetrics()
 	e.collectInstanceMetrics(ch)
 
 	if e.queries != nil {
@@ -384,6 +396,7 @@ func (e *Exporter) collectInstanceMetrics(ch chan<- prometheus.Metric) {
 	e.Metrics.LastAvailableBackupTimestamp.Collect(ch)
 	e.Metrics.NodesUsed.Collect(ch)
 	e.Metrics.ReplicasDiverged.Collect(ch)
+	e.Metrics.Disk.collect(ch)
 
 	if version, _ := e.instance.GetPgVersion(); version.Major() >= 14 {
 		e.Metrics.PgStatWalMetrics.WalRecords.Collect(ch)
