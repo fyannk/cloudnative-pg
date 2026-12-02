@@ -291,6 +291,10 @@ $ kubectl get storageclass -o jsonpath='{$.allowVolumeExpansion}' premium-storag
 true
 ```
 
+A PVC not bound to a volume yet, such as the one of a replica whose Pod
+cannot be scheduled, is resized once bound: the API server refuses to change
+its request before.
+
 ### When the expansion is refused
 
 The API server refuses to expand a PVC when its `StorageClass` does not allow
