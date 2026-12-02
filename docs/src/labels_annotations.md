@@ -405,11 +405,13 @@ spec:
 A cluster accepts the following targets:
 
 - `pgPods`: the PostgreSQL instance pods, and the pods of the jobs that
-  initialize, join, or recover an instance.
+  initialize, join, or recover an instance. A sidecar that an annotation
+  injects, such as the Vault agent of the example above, then runs in those
+  job pods too: it must let them complete, or the instance is never created.
 - `majorUpgradePods`: the pods of the major upgrade job.
 - `allPods`: both kinds of pods.
-- `services`: the default services (`-rw`, `-ro`, `-r`, and `-any`). The
-  additional managed services have their own `serviceTemplate`.
+- `services`: the default services (`-rw`, `-ro`, `-r`, and `-any`) and the
+  additional managed services, on top of their own `serviceTemplate`.
 - `persistentVolumeClaims`: the data, WAL, and tablespace PVCs.
 - `secrets`: the secrets the operator creates for the cluster: credentials,
   CA and certificates, and pull secret.
@@ -535,7 +537,7 @@ The targets are:
 |---|---|
 | `all` | every object the operator creates for a `Cluster`, a `Pooler`, a `ScheduledBackup`, or a `Backup` |
 | `allPods` | `pgPods`, `poolerPods`, and `majorUpgradePods` |
-| `pgPods` | the PostgreSQL instance pods |
+| `pgPods` | the PostgreSQL instance pods, and the pods of the jobs that initialize, join, or recover an instance |
 | `majorUpgradePods` | the pods of the major upgrade jobs |
 | `poolerPods` | the pods of the poolers |
 | `poolerDeployments` | the deployments of the poolers |

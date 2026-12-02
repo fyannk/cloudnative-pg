@@ -314,8 +314,13 @@ Keep in mind:
   manager reaches the API server through the proxy. The propagated settings
   are the ones the operator itself runs with.
 - A proxy URL with credentials is copied in clear text into the pod
-  specification, as it already is in the operator deployment. Use the
-  `spec.env` override with a Secret for those clusters.
+  specification, even when the operator deployment reads it from a Secret
+  through `valueFrom.secretKeyRef`: the operator propagates the resolved
+  value. Use the `spec.env` override with a Secret for those clusters.
+- The sidecars that a CNPG-I plugin adds to the instance pods by copying the
+  environment of the `postgres` container, such as the one of the Barman Cloud
+  plugin, get the propagated settings too, over the ones the plugin
+  configuration gives: override them in `spec.env` of the `Cluster`.
 
 :::warning
     Go honors the CIDR entries of `NO_PROXY`, such as `10.0.0.0/8`, but the
@@ -499,7 +504,11 @@ values of each instance on its Pod.
 Setting `OPERATOR_DEPLOYMENT_NAME` on an existing installation renames its
 Lease and its two Secrets: scale the Deployment to zero replicas before
 changing it, otherwise the Pod being replaced and the new one hold two
-different Leases during the rollout. Without the variable, nothing changes:
+different Leases during the rollout. The same goes for `LEADER_ELECTION_ID`
+and `CA_SECRET_NAME`, set on the Pod or in the operator configuration objects:
+an operator reads those objects only when it starts, so a change there reaches
+each replica at its own next restart, unless the Deployment is scaled to zero
+replicas first. Without the variable, nothing changes:
 the lookup is by label and every name keeps its historical value.
 
 A `Cluster` says which operator reconciled it last in `status.operator`, as
@@ -699,7 +708,9 @@ Pod at binding by itself (`PodTopologyLabelsAdmission`); other keys, such as
 `kubernetes.io/hostname`, need the bridge. An absent key means that the node is
 not cordoned or tainted, or that the bridge has not echoed the state yet: the
 operator cannot tell the two apart, and behaves as with `none` until the keys
-arrive.
+arrive, without the `TopologyUnavailable` condition that `none` sets: a node
+label the bridge never copies leaves the failure domains of the synchronous
+replicas unapplied, with only a debug line in the operator log.
 
 Unlike a drain, an eviction request leaves the node of the primary usable:
 the operator does not wait for the replicas on that node to leave it, and
