@@ -604,7 +604,8 @@ On a given object, by increasing precedence:
 1. `DEFAULT_METADATA`
 2. the metadata set by the resource: `inheritedMetadata` and the cluster's own
    labels and annotations selected by `INHERITED_LABELS` and
-   `INHERITED_ANNOTATIONS` for a cluster, the pod and service templates for a
+   `INHERITED_ANNOTATIONS` for a cluster, with the service template of an
+   additional managed Service below them, the pod and service templates for a
    pooler, the PVC and the volume snapshot settings of the cluster for a
    volume snapshot, then the `metadataPropagation` rules of the resource
 3. `MANDATORY_METADATA`

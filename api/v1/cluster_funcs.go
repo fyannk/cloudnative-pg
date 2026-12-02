@@ -1495,6 +1495,33 @@ func (cluster *Cluster) SetInheritedDataAndOwnershipFor(obj *metav1.ObjectMeta, 
 	utils.SetAsOwnedBy(obj, cluster.ObjectMeta, cluster.TypeMeta)
 }
 
+// SetTemplatedDataAndOwnershipFor sets the cluster as owner of an object of
+// the given kind built from a template of the Cluster, such as an additional
+// managed Service, and stacks the layers on its metadata: the labels and
+// annotations of the template belong to the resource, as the inherited ones
+// do, so a default does not replace them
+func (cluster *Cluster) SetTemplatedDataAndOwnershipFor(obj *metav1.ObjectMeta, target metadatarules.Target) {
+	layers := configuration.Current.MetadataLayers(metadatarules.ClusterResource, cluster.GetMetadataRules())
+
+	labels := maps.Clone(obj.Labels)
+	if labels == nil {
+		labels = make(map[string]string)
+	}
+	maps.Copy(labels, cluster.getInheritedLabels())
+	obj.Labels = layers.Labels(target, labels)
+
+	annotations := maps.Clone(obj.Annotations)
+	if annotations == nil {
+		annotations = make(map[string]string)
+	}
+	maps.Copy(annotations, cluster.getInheritedAnnotations())
+	obj.Annotations = layers.Annotations(target, annotations)
+
+	utils.LabelClusterName(obj, cluster.GetName())
+	utils.LabelReconciled(obj)
+	utils.SetAsOwnedBy(obj, cluster.ObjectMeta, cluster.TypeMeta)
+}
+
 // SetInheritedData sets all the needed annotations and labels
 func (cluster *Cluster) SetInheritedData(obj *metav1.ObjectMeta) {
 	cluster.SetInheritedDataFor(obj, metadatarules.All)

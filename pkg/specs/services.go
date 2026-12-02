@@ -221,7 +221,7 @@ func BuildManagedServices(cluster apiv1.Cluster) ([]corev1.Service, error) {
 			},
 			Spec: serviceTemplate.Spec,
 		}
-		cluster.SetInheritedDataAndOwnershipFor(&services[i].ObjectMeta, metadatarules.Services)
+		cluster.SetTemplatedDataAndOwnershipFor(&services[i].ObjectMeta, metadatarules.Services)
 	}
 
 	return services, nil
