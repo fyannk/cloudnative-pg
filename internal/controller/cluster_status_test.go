@@ -566,6 +566,8 @@ var _ = Describe("topology availability without the Node API", func() {
 		reconciler.updateTopologyAvailability(cluster, previous, pods, []string{zoneLabel})
 		Expect(recorder.Events).ToNot(Receive())
 
+		// the caller extracts the topology first, with no label to resolve
+		cluster.Status.Topology = getPodsTopologyWithNodeLabels(context.Background(), pods, nil, noNodeLabels)
 		reconciler.updateTopologyAvailability(cluster, cluster.Status.Conditions, pods, nil)
 		Expect(cluster.IsTopologyUnavailable()).To(BeFalse())
 		Expect(cluster.Status.Topology.SuccessfullyExtracted).To(BeTrue())

@@ -951,10 +951,8 @@ func (r *ClusterReconciler) updateTopologyAvailability(
 		return
 	}
 	if len(nodeLabelKeys) == 0 {
+		// the topology, with no label to resolve, is already extracted
 		meta.RemoveStatusCondition(&cluster.Status.Conditions, string(apiv1.ConditionTopologyUnavailable))
-		cluster.Status.Topology = getPodsTopologyWithNodeLabels(
-			context.Background(), pods, nil, noNodeLabels,
-		)
 		return
 	}
 

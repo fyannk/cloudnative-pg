@@ -555,17 +555,6 @@ func (config *Data) IsScheduledBackupCronFormatValid() bool {
 	return utils.CronFormat(config.ScheduledBackupCronFormat).IsValid()
 }
 
-// ReadsNodeAPI reports whether the operator watches and lists the Nodes
-func (config *Data) ReadsNodeAPI() bool {
-	return config.NodeStatusSource == NodeStatusSourceAPI
-}
-
-// ReadsNodeStatusFromPods reports whether the operator reads the node state
-// echoed onto the instance Pods
-func (config *Data) ReadsNodeStatusFromPods() bool {
-	return config.NodeStatusSource == NodeStatusSourcePods
-}
-
 // GetNodeStatusEvictionMaxAge returns the age after which an echoed eviction
 // request is ignored, zero for no limit
 func (config *Data) GetNodeStatusEvictionMaxAge() time.Duration {
