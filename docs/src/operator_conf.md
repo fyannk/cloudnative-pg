@@ -688,7 +688,7 @@ facts. It expects, on each instance Pod:
 | `<prefix>unschedulable` | label or annotation | `"true"`, absent otherwise | the Node is cordoned (`spec.unschedulable`) |
 | `<prefix>taints` | annotation | JSON array of the Node taints the bridge copies (`key`, `effect`, `value`, `timeAdded`), absent when none | matched against `DRAIN_TAINTS` on the key, as the Node taints are |
 | `<labelPrefix><node label key>` | label | the Node label value | resolves the labels of `nodeLabelsAntiAffinity` |
-| `<prefix>eviction-requested` | annotation | RFC 3339 time of the first eviction request received for the Pod | when not older than `NODE_STATUS_EVICTION_MAX_AGE`: on the primary, triggers the same switchover as a draining node; on a replica, keeps it from being chosen as the new primary |
+| `<prefix>eviction-requested` | annotation | RFC 3339 time of the latest eviction request received for the Pod, written again at each request, so that it ages only once the requests stop | when not older than `NODE_STATUS_EVICTION_MAX_AGE`: on the primary, triggers a switchover, as a draining node does; on a replica, keeps it from being chosen as the new primary |
 
 `<prefix>` is `NODE_STATUS_POD_KEY_PREFIX` and `<labelPrefix>` is
 `NODE_STATUS_LABEL_PREFIX`. The bridge must copy at least the taint keys listed
