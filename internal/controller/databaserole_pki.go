@@ -34,6 +34,7 @@ import (
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/certs"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/metadatarules"
 )
 
 // reconcileClientCertificate issues, renews or deletes the role's client
@@ -114,6 +115,7 @@ func (r *DatabaseRoleReconciler) issueClientCertificate(
 		if err := ctrl.SetControllerReference(role, newSecret, r.Scheme); err != nil {
 			return fmt.Errorf("while setting owner reference on cert secret %q: %w", secretKey.Name, err)
 		}
+		setOperatorMetadata(&newSecret.ObjectMeta, metadatarules.Secrets)
 		if err := r.Create(ctx, newSecret); err != nil {
 			return fmt.Errorf("while creating cert secret %q: %w", secretKey.Name, err)
 		}
@@ -179,6 +181,12 @@ func (r *DatabaseRoleReconciler) ensureOwnedCertSecretUpToDate(
 	}
 
 	if reason == "" {
+		// a Secret issued by an older operator, or before a rule was added,
+		// gets the default and mandatory metadata of the operator
+		if err := ensureOperatorMetadata(ctx, r.Client, certSecret, &certSecret.ObjectMeta,
+			metadatarules.Secrets); err != nil {
+			return true, fmt.Errorf("while labelling cert secret %q: %w", secretKey.Name, err)
+		}
 		return true, nil
 	}
 	return true, r.reissueClientCert(ctx, role, caSecret, certSecret, secretKey, reason)
@@ -207,6 +215,7 @@ func (r *DatabaseRoleReconciler) reissueClientCert(
 		return fmt.Errorf("while re-signing client cert for role %q: %w", role.Spec.Name, err)
 	}
 	certSecret.Data = newSecret.Data
+	setOperatorMetadata(&certSecret.ObjectMeta, metadatarules.Secrets)
 
 	if err := r.Patch(ctx, certSecret, client.MergeFrom(origSecret)); err != nil {
 		return fmt.Errorf("while patching cert secret %q: %w", secretKey.Name, err)

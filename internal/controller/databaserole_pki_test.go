@@ -140,6 +140,32 @@ var _ = Describe("databaserole_pki", func() {
 			},
 		)
 
+		It("puts the default and mandatory metadata of the operator on the cert Secret", func(ctx SpecContext) {
+			previous := *configuration.Current
+			DeferCleanup(func() { *configuration.Current = previous })
+			configuration.Current.MandatoryMetadata = `[{"targets": ["secrets"], "labels": {"cost-centre": "dbaas"}}]`
+			Expect(configuration.Current.ParseDefaultAndMandatoryMetadata()).To(Succeed())
+
+			_, _ = generateFakeCASecret(r.Client, cluster.GetClientCASecretName(), namespace, "test.example.com")
+			role := newRole("dave", true)
+			Expect(r.reconcileClientCertificate(ctx, role, cluster)).To(Succeed())
+
+			var certSecret corev1.Secret
+			Expect(r.Get(ctx, certSecretKey(role), &certSecret)).To(Succeed())
+			Expect(certSecret.Labels).To(HaveKeyWithValue("cost-centre", "dbaas"))
+
+			// A rule added later reaches the Secret already issued
+			configuration.Current.MandatoryMetadata = `[{"targets": ["secrets"],
+				"labels": {"cost-centre": "dbaas"}, "annotations": {"example.com/owner": "dba"}}]`
+			Expect(configuration.Current.ParseDefaultAndMandatoryMetadata()).To(Succeed())
+			firstCertBytes := certSecret.Data[certs.TLSCertKey]
+			Expect(r.reconcileClientCertificate(ctx, role, cluster)).To(Succeed())
+
+			Expect(r.Get(ctx, certSecretKey(role), &certSecret)).To(Succeed())
+			Expect(certSecret.Annotations).To(HaveKeyWithValue("example.com/owner", "dba"))
+			Expect(certSecret.Data[certs.TLSCertKey]).To(Equal(firstCertBytes))
+		})
+
 		It("re-issues the cert when the cluster's client CA is rotated", func(ctx SpecContext) {
 			_, _ = generateFakeCASecret(r.Client, cluster.GetClientCASecretName(), namespace, "test.example.com")
 			role := newRole("ada", true)
