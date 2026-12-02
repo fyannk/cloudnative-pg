@@ -34,7 +34,6 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/selection"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
@@ -66,16 +65,6 @@ type Options struct {
 // ManagedSelector selects the objects the operator manages
 func ManagedSelector() labels.Selector {
 	return labels.SelectorFromSet(labels.Set{utils.ReconcileLabelName: "true"})
-}
-
-// UnmanagedSelector selects the objects the operator does not manage
-func UnmanagedSelector() labels.Selector {
-	requirement, err := labels.NewRequirement(utils.ReconcileLabelName, selection.NotEquals, []string{"true"})
-	if err != nil {
-		// a constant key and a constant value cannot fail to parse
-		panic(err)
-	}
-	return labels.NewSelector().Add(*requirement)
 }
 
 // FilteredObjects lists the kinds whose informers are restricted to the

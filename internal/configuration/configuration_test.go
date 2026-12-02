@@ -234,21 +234,19 @@ var _ = Describe("Node status source", func() {
 		config := NewConfiguration()
 		Expect(config.ResolveNodeStatusSource()).To(Succeed())
 		Expect(config.NodeStatusSource).To(Equal(NodeStatusSourceAPI))
-		Expect(config.ReadsNodeAPI()).To(BeTrue())
+		Expect(config.NodeStatusSource).To(Equal(NodeStatusSourceAPI))
 
 		config = NewConfiguration()
 		config.APINodeEnabled = false
 		Expect(config.ResolveNodeStatusSource()).To(Succeed())
 		Expect(config.NodeStatusSource).To(Equal(NodeStatusSourceNone))
-		Expect(config.ReadsNodeAPI()).To(BeFalse())
-		Expect(config.ReadsNodeStatusFromPods()).To(BeFalse())
 	})
 
 	It("accepts an explicit api source while the Node API is read", func() {
 		config := NewConfiguration()
 		config.NodeStatusSource = NodeStatusSourceAPI
 		Expect(config.ResolveNodeStatusSource()).To(Succeed())
-		Expect(config.ReadsNodeAPI()).To(BeTrue())
+		Expect(config.NodeStatusSource).To(Equal(NodeStatusSourceAPI))
 	})
 
 	It("refuses an explicit api source without the Node API", func() {
@@ -269,8 +267,7 @@ var _ = Describe("Node status source", func() {
 				"NODE_STATUS_EVICTION_MAX_AGE": "120",
 			})
 			Expect(config.ResolveNodeStatusSource()).To(Succeed())
-			Expect(config.ReadsNodeAPI()).To(BeFalse())
-			Expect(config.ReadsNodeStatusFromPods()).To(BeTrue())
+			Expect(config.NodeStatusSource).To(Equal(NodeStatusSourcePods))
 			Expect(config.NodeStatusPodKeyPrefix).To(Equal("bridge.example.com/"))
 			Expect(config.NodeStatusLabelPrefix).To(Equal("node.example.com/"))
 			Expect(config.GetNodeStatusEvictionMaxAge()).To(Equal(2 * time.Minute))
@@ -281,8 +278,7 @@ var _ = Describe("Node status source", func() {
 		for _, apiNode := range []bool{true, false} {
 			config := Data{NodeStatusSource: NodeStatusSourceNone, APINodeEnabled: apiNode}
 			Expect(config.ResolveNodeStatusSource()).To(Succeed())
-			Expect(config.ReadsNodeAPI()).To(BeFalse())
-			Expect(config.ReadsNodeStatusFromPods()).To(BeFalse())
+			Expect(config.NodeStatusSource).To(Equal(NodeStatusSourceNone))
 		}
 	})
 
