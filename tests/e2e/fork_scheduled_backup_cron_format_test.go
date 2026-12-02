@@ -205,10 +205,10 @@ spec:
 			setOperatorConfiguration(map[string]string{"SCHEDULED_BACKUP_CRON_FORMAT": "seconds-strict"})
 
 			By("refusing a five-field schedule, with its six-field equivalent in the message", func() {
-				err := env.Client.Create(env.Ctx, scheduledBackup("five-fields-strict", standardSchedule))
+				err := env.Client.Create(env.Ctx, scheduledBackup("five-fields-strict", "*/5 * * * *"))
 				Expect(apierrors.IsInvalid(err)).To(BeTrue(), "%v", err)
 				Expect(err.Error()).To(ContainSubstring("spec.schedule"))
-				Expect(err.Error()).To(ContainSubstring(`"0 0 0 29 2 *"`))
+				Expect(err.Error()).To(ContainSubstring(`"0 */5 * * * *"`))
 			})
 
 			By("accepting a six-field schedule", func() {
