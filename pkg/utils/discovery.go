@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -167,12 +168,14 @@ func SetVolumeSnapshot(value bool) {
 // operator is forbidden to list the kind or the kind is not installed, with
 // the namespace of the refusal, empty when cluster-wide. Any
 // other error is returned, so that a transient failure does not disable a
-// feature for the life of the process.
+// feature for the life of the process. Each List is bounded by the timeout,
+// when not zero, whatever the number of namespaces.
 func ProbeListable(
 	ctx context.Context,
 	c client.Reader,
 	list client.ObjectList,
 	namespaces []string,
+	timeout time.Duration,
 ) (available bool, refusedIn string, err error) {
 	scopes := namespaces
 	if len(scopes) == 0 {
@@ -185,7 +188,7 @@ func ProbeListable(
 			opts = append(opts, client.InNamespace(namespace))
 		}
 
-		err := c.List(ctx, list, opts...)
+		err := listWithin(ctx, c, list, timeout, opts...)
 		switch {
 		case err == nil:
 			continue
@@ -197,6 +200,22 @@ func ProbeListable(
 	}
 
 	return true, "", nil
+}
+
+// listWithin lists the objects, bounded by the timeout when not zero
+func listWithin(
+	ctx context.Context,
+	c client.Reader,
+	list client.ObjectList,
+	timeout time.Duration,
+	opts ...client.ListOption,
+) error {
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	return c.List(ctx, list, opts...)
 }
 
 // HaveVolumeSnapshot returns true if we're running under a system that implements
