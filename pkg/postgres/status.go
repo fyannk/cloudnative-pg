@@ -136,6 +136,43 @@ type PostgresqlStatus struct {
 	IsFenced bool `json:"isFenced,omitempty"`
 }
 
+const (
+	// PgDataVolumeName is the name of the PGDATA volume in VolumeUsage
+	PgDataVolumeName = "pgdata"
+
+	// WalVolumeName is the name of the WAL volume in VolumeUsage
+	WalVolumeName = "wal"
+
+	// TablespaceVolumePrefix prefixes the name of a tablespace to form the
+	// name of its volume in VolumeUsage
+	TablespaceVolumePrefix = "tbs-"
+)
+
+// VolumeUsage is the space and the inodes of the filesystem of a volume of
+// the instance, as read by statfs
+type VolumeUsage struct {
+	// Volume is PgDataVolumeName, WalVolumeName, or TablespaceVolumePrefix
+	// followed by the name of the tablespace
+	Volume string `json:"volume"`
+
+	// TotalBytes is the size of the filesystem
+	TotalBytes uint64 `json:"totalBytes"`
+
+	// AvailableBytes are the bytes available to PostgreSQL, reserved blocks
+	// excluded
+	AvailableBytes uint64 `json:"availableBytes"`
+
+	// UsedBytes are the bytes used in the filesystem
+	UsedBytes uint64 `json:"usedBytes"`
+
+	// Inodes is the number of inodes of the filesystem, 0 when the
+	// filesystem does not report inodes
+	Inodes uint64 `json:"inodes,omitempty"`
+
+	// InodesFree is the number of free inodes of the filesystem
+	InodesFree uint64 `json:"inodesFree,omitempty"`
+}
+
 // PgStatReplication contains the replications of replicas as reported by the primary instance
 type PgStatReplication struct {
 	ApplicationName string    `json:"applicationName,omitempty"`
