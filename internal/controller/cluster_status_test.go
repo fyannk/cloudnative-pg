@@ -32,7 +32,9 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/utils/ptr"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/certs"
@@ -1162,5 +1164,46 @@ var _ = Describe("failedBootstrapPodNames", func() {
 		pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "cluster-2"}}
 		resources := &managedResources{instances: corev1.PodList{Items: []corev1.Pod{pod}}}
 		Expect(resources.failedBootstrapPodNames()).To(BeEmpty())
+	})
+})
+
+var _ = Describe("waiting for an instance that is not active", func() {
+	const waitingReason = "Some instances are not yet active. Check the conditions for further details."
+
+	It("keeps a constant phase reason, so that a change of the Pod writes no status", func(ctx SpecContext) {
+		pendingPod := corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "cluster-example-1", Namespace: "default"},
+			Status: corev1.PodStatus{
+				Phase:      corev1.PodPending,
+				Conditions: []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionTrue}},
+				ContainerStatuses: []corev1.ContainerStatus{{
+					Name: "postgres",
+					State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{
+						Reason:  "ContainerCreating",
+						Message: "MountVolume.SetUp failed for volume \"app-secret\": secret \"app\" not found",
+					}},
+				}},
+			},
+		}
+		cluster := &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "cluster-example", Namespace: "default"},
+			Spec:       apiv1.ClusterSpec{ImageName: "postgres:17.2", Instances: 1},
+			Status:     apiv1.ClusterStatus{CurrentPrimary: "cluster-example-1", TargetPrimary: "cluster-example-1"},
+		}
+		r, _ := newUnrecoverableReconciler(interceptor.Funcs{}, cluster, &pendingPod)
+		resources := &managedResources{instances: corev1.PodList{Items: []corev1.Pod{pendingPod}}}
+
+		result, err := r.reconcileResources(ctx, cluster, resources, postgres.PostgresqlStatusList{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result).To(Equal(ctrl.Result{RequeueAfter: time.Second}))
+		Expect(cluster.Status.Phase).To(Equal(apiv1.PhaseWaitingForInstancesToBeActive))
+		Expect(cluster.Status.PhaseReason).To(Equal(waitingReason))
+		version := cluster.ResourceVersion
+
+		resources.instances.Items[0].Status.ContainerStatuses = nil
+		_, err = r.reconcileResources(ctx, cluster, resources, postgres.PostgresqlStatusList{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cluster.Status.PhaseReason).To(Equal(waitingReason))
+		Expect(cluster.ResourceVersion).To(Equal(version))
 	})
 })

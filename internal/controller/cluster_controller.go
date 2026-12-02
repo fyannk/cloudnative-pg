@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 
@@ -122,7 +123,7 @@ func NewClusterReconciler(
 		DiscoveryClient:    discoveryClient,
 		Client:             operatorclient.NewExtendedClient(mgr.GetClient()),
 		Scheme:             mgr.GetScheme(),
-		Recorder:           mgr.GetEventRecorderFor("cloudnative-pg"), //nolint:staticcheck
+		Recorder:           NewEventRecorder(mgr, "cloudnative-pg"),
 		Plugins:            plugins,
 		OperatorClientCert: operatorClientCert,
 		rolloutManager: rolloutManager.New(
@@ -289,6 +290,9 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 
 	if err != nil {
+		// The error is logged by the manager as "Reconciler error", which the
+		// owner of the Cluster usually cannot read: report it on the Cluster
+		recordReconciliationError(r.Recorder, cluster, err)
 		return ctrl.Result{}, err
 	}
 	return result, nil
@@ -895,7 +899,7 @@ func (r *ClusterReconciler) setDefaults(ctx context.Context, cluster *apiv1.Clus
 // is counted as "running" until it succeeds, so one that has exhausted its
 // backoff limit would otherwise keep the cluster waiting forever. The cause
 // is in the job logs and has to be investigated: there is no predefined
-// recipe.
+// recipe. A Warning event is recorded when the phase changes.
 func (r *ClusterReconciler) reconcileFailedJobs(
 	ctx context.Context,
 	cluster *apiv1.Cluster,
@@ -906,14 +910,19 @@ func (r *ClusterReconciler) reconcileFailedJobs(
 		return nil, nil
 	}
 
+	sort.Strings(failedJobs)
 	log.FromContext(ctx).Warning("An instance creation job has failed", "failedJobs", failedJobs)
 
 	reason := fmt.Sprintf("Instance creation failed for the following jobs: %s. "+
 		"Check the job logs to investigate the cause of the failure.",
 		strings.Join(failedJobs, ", "))
+	phaseChanged := cluster.Status.Phase != apiv1.PhaseUnrecoverable || cluster.Status.PhaseReason != reason
 
 	if err := r.RegisterPhase(ctx, cluster, apiv1.PhaseUnrecoverable, reason); err != nil {
 		return &ctrl.Result{}, err
+	}
+	if phaseChanged {
+		r.Recorder.Eventf(cluster, "Warning", "InstanceCreationFailed", "%s", reason)
 	}
 	return &ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 }

@@ -1,0 +1,12 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: pooler-quota-rw
+spec:
+  cluster:
+    name: pooler-quota
+
+  instances: 1
+  type: rw
+  pgbouncer:
+    poolMode: session
