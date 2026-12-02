@@ -130,6 +130,7 @@ var _ = Describe("disk metrics", func() {
 			exporter.diskPaths.PgData: {Bsize: 4096, Blocks: 100, Bfree: 40, Bavail: 30, Files: 50, Ffree: 10},
 		}
 		read := fakeStatfs(values, nil)
+		exporter.statfs = read
 		Expect(collectDiskMetrics(exporter)).To(Succeed())
 		exporter.statfs = func(path string, stat *syscall.Statfs_t) error {
 			time.Sleep(20 * time.Millisecond)
