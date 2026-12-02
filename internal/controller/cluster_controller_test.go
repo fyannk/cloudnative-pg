@@ -1776,6 +1776,12 @@ var _ = Describe("setDefaults without the webhooks: default storage class", func
 // Until this change, a full WAL disk ended the reconciliation before the PVCs
 // were resized: raising the storage size did not free the instance
 var _ = Describe("ensureNoFailoverOnFullDisk", func() {
+	BeforeEach(func() {
+		previous := configuration.Current.AutoGrowEnabled
+		configuration.Current.AutoGrowEnabled = true
+		DeferCleanup(func() { configuration.Current.AutoGrowEnabled = previous })
+	})
+
 	It("still resizes the PVCs while an instance is stopped for lack of WAL space", func(ctx SpecContext) {
 		env := buildTestEnvironment()
 		namespace := newFakeNamespace(env.client)
@@ -1969,9 +1975,23 @@ var _ = Describe("The interval of the storage checks", func() {
 		Expect(storageRequeueInterval(cluster, nil)).To(Equal(persistentvolumeclaim.VolumeExpansionRetryInterval))
 	})
 
+	enableAutoGrow := func(enabled bool) {
+		previous := configuration.Current.AutoGrowEnabled
+		configuration.Current.AutoGrowEnabled = enabled
+		DeferCleanup(func() { configuration.Current.AutoGrowEnabled = previous })
+	}
+
 	It("keeps the autoGrow check interval while an expansion is refused", func() {
+		enableAutoGrow(true)
 		cluster := &apiv1.Cluster{Status: apiv1.ClusterStatus{Conditions: []metav1.Condition{refused}}}
 		withAutoGrow(cluster)
 		Expect(storageRequeueInterval(cluster, nil)).To(Equal(persistentvolumeclaim.AutoGrowCheckInterval))
+	})
+
+	It("ignores autoGrow when the operator does not enable it", func() {
+		enableAutoGrow(false)
+		cluster := &apiv1.Cluster{}
+		withAutoGrow(cluster)
+		Expect(storageRequeueInterval(cluster, nil)).To(BeZero())
 	})
 })

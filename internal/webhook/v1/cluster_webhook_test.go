@@ -7460,3 +7460,36 @@ var _ = Describe("default storage class in the defaulting webhook", func() {
 		Expect(cluster.Spec.Tablespaces[0].Storage.StorageClass).To(BeNil())
 	})
 })
+
+var _ = Describe("getAutoGrowDisabledWarnings", func() {
+	withAutoGrow := func() *apiv1.Cluster {
+		return &apiv1.Cluster{Spec: apiv1.ClusterSpec{
+			StorageConfiguration: apiv1.StorageConfiguration{Size: "1Gi", AutoGrow: &apiv1.AutoGrowConfiguration{}},
+			WalStorage:           &apiv1.StorageConfiguration{Size: "1Gi"},
+			Tablespaces: []apiv1.TablespaceConfiguration{{
+				Name:    "ts",
+				Storage: apiv1.StorageConfiguration{Size: "1Gi", AutoGrow: &apiv1.AutoGrowConfiguration{}},
+			}},
+		}}
+	}
+	enable := func(enabled bool) {
+		previous := configuration.Current.AutoGrowEnabled
+		configuration.Current.AutoGrowEnabled = enabled
+		DeferCleanup(func() { configuration.Current.AutoGrowEnabled = previous })
+	}
+
+	It("names the ignored autoGrow sections when the operator does not grow the volumes", func() {
+		enable(false)
+		warnings := getAutoGrowDisabledWarnings(withAutoGrow())
+		Expect(warnings).To(HaveLen(1))
+		Expect(warnings[0]).To(ContainSubstring("spec.storage.autoGrow, spec.tablespaces[0].storage.autoGrow ignored"))
+		Expect(warnings[0]).To(ContainSubstring("AUTOGROW_ENABLED"))
+	})
+
+	It("says nothing when the operator grows the volumes, or without autoGrow", func() {
+		enable(true)
+		Expect(getAutoGrowDisabledWarnings(withAutoGrow())).To(BeEmpty())
+		enable(false)
+		Expect(getAutoGrowDisabledWarnings(&apiv1.Cluster{})).To(BeEmpty())
+	})
+})

@@ -105,7 +105,7 @@ found missing at startup is disabled as its setting would:
 |---|---|
 | Labels and annotations per kind of object, default and mandatory values | `.spec.metadataPropagation`, `DEFAULT_METADATA`, `MANDATORY_METADATA`: see [Labels and annotations](labels_annotations.md#labels-and-annotations-per-kind-of-object) |
 | Monitoring discovery annotations on the Pods | `MONITORING_DISCOVERY_ANNOTATIONS`: see [Monitoring](monitoring.md#collecting-metrics-and-logs-without-the-prometheus-operator) |
-| Automatic growth of the volumes | `autoGrow` in a storage section: see [Storage](storage.md#growing-the-volumes-automatically) |
+| Automatic growth of the volumes | `AUTOGROW_ENABLED`, then `autoGrow` in a storage section: see [Storage](storage.md#growing-the-volumes-automatically) |
 | Default `StorageClass` for new clusters | `DEFAULT_STORAGE_CLASS` |
 | Cache restricted to the managed objects | `FILTERED_CACHE_MODE`: see [Operator cache](operator_conf.md#operator-cache) |
 | Running without some APIs or permissions | `API_*_ENABLED`: see [Restricted installations](operator_conf.md#restricted-installations) |

@@ -129,7 +129,7 @@ func withGroupSize(
 	group pvcGroup,
 	largestRequests map[pvcGroup]resource.Quantity,
 ) apiv1.StorageConfiguration {
-	if configuration.AutoGrow == nil {
+	if configuration.GetEffectiveAutoGrow() == nil {
 		return configuration
 	}
 	largest, ok := largestRequests[group]
@@ -212,13 +212,13 @@ type autoGrowVolume struct {
 
 func getAutoGrowVolumes(cluster *apiv1.Cluster) []autoGrowVolume {
 	var volumes []autoGrowVolume
-	if cluster.Spec.StorageConfiguration.AutoGrow != nil {
+	if cluster.Spec.StorageConfiguration.GetEffectiveAutoGrow() != nil {
 		volumes = append(volumes, autoGrowVolume{
 			group:         pvcGroup{role: utils.PVCRolePgData},
 			configuration: &cluster.Spec.StorageConfiguration,
 		})
 	}
-	if cluster.ShouldCreateWalArchiveVolume() && cluster.Spec.WalStorage.AutoGrow != nil {
+	if cluster.ShouldCreateWalArchiveVolume() && cluster.Spec.WalStorage.GetEffectiveAutoGrow() != nil {
 		volumes = append(volumes, autoGrowVolume{
 			group:         pvcGroup{role: utils.PVCRolePgWal},
 			configuration: cluster.Spec.WalStorage,
@@ -226,7 +226,7 @@ func getAutoGrowVolumes(cluster *apiv1.Cluster) []autoGrowVolume {
 	}
 	for idx := range cluster.Spec.Tablespaces {
 		tablespace := &cluster.Spec.Tablespaces[idx]
-		if tablespace.Storage.AutoGrow != nil {
+		if tablespace.Storage.GetEffectiveAutoGrow() != nil {
 			volumes = append(volumes, autoGrowVolume{
 				group:         pvcGroup{role: utils.PVCRolePgTablespace, tablespace: tablespace.Name},
 				configuration: &tablespace.Storage,
@@ -470,7 +470,7 @@ func planAutoGrow(
 
 		state := getVolumeState(cluster, volume.group, groupPVCs, instances)
 
-		autoGrow := volume.configuration.AutoGrow
+		autoGrow := volume.configuration.GetEffectiveAutoGrow()
 
 		// a termination for a full volume while the volume is being grown
 		// is the one of the growth in progress. An infeasible expansion is

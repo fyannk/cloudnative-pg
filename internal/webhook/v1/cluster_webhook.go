@@ -2832,7 +2832,36 @@ func (v *ClusterCustomValidator) getAdmissionWarnings(r *apiv1.Cluster) admissio
 	list = append(list, getFilteredCacheWarnings(r)...)
 	list = append(list, getDeprecatedMonitoringFieldsWarnings(r)...)
 	list = append(list, getMetadataPropagationWarnings(r)...)
+	list = append(list, getAutoGrowDisabledWarnings(r)...)
 	return list
+}
+
+// getAutoGrowDisabledWarnings warns that the autoGrow sections of a Cluster
+// are ignored, when the operator does not grow the volumes
+func getAutoGrowDisabledWarnings(r *apiv1.Cluster) admission.Warnings {
+	if configuration.Current.AutoGrowEnabled {
+		return nil
+	}
+
+	specPath := field.NewPath("spec")
+	var paths []string
+	if r.Spec.StorageConfiguration.AutoGrow != nil {
+		paths = append(paths, specPath.Child("storage", "autoGrow").String())
+	}
+	if r.Spec.WalStorage != nil && r.Spec.WalStorage.AutoGrow != nil {
+		paths = append(paths, specPath.Child("walStorage", "autoGrow").String())
+	}
+	for idx := range r.Spec.Tablespaces {
+		if r.Spec.Tablespaces[idx].Storage.AutoGrow != nil {
+			paths = append(paths, specPath.Child("tablespaces").Index(idx).Child("storage", "autoGrow").String())
+		}
+	}
+	if len(paths) == 0 {
+		return nil
+	}
+	return admission.Warnings{fmt.Sprintf(
+		"%s ignored: this operator does not grow the volumes (AUTOGROW_ENABLED is not true)",
+		strings.Join(paths, ", "))}
 }
 
 // getFilteredCacheWarnings reminds that, with a filtered cache, the Pods

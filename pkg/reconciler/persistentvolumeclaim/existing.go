@@ -125,7 +125,7 @@ func getReconciliationUnits(
 	var reconciliationUnits []reconciliationUnit
 
 	if storageConfiguration.ShouldResizeInUseVolumes() &&
-		(storageConfiguration.AutoGrow != nil || cluster.ShouldResizeInUseVolumes()) {
+		(storageConfiguration.GetEffectiveAutoGrow() != nil || cluster.ShouldResizeInUseVolumes()) {
 		reconciliationUnits = append(reconciliationUnits, reconcilePVCQuantity)
 	}
 	if cluster.Spec.StorageConfiguration.PersistentVolumeClaimTemplate != nil {
