@@ -40,7 +40,7 @@ const (
 	NodeStatusTaintsKey = "taints"
 
 	// NodeStatusEvictionRequestedKey is the annotation holding the time, in
-	// RFC 3339, of the first eviction request received for the Pod
+	// RFC 3339, of the latest eviction request received for the Pod
 	NodeStatusEvictionRequestedKey = "eviction-requested"
 )
 
@@ -98,7 +98,7 @@ func (r NodeStatusReader) IsOnDrainingNode(pod *corev1.Pod, drainTaints []string
 	})
 }
 
-// EvictionRequestedAt returns the time of the first eviction request received
+// EvictionRequestedAt returns the time of the latest eviction request received
 // for the Pod; false without the annotation or when it is not an RFC 3339 time
 func (r NodeStatusReader) EvictionRequestedAt(pod *corev1.Pod) (time.Time, bool) {
 	value, ok := pod.Annotations[r.KeyPrefix+NodeStatusEvictionRequestedKey]
