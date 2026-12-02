@@ -98,6 +98,8 @@ func (r *ClusterReconciler) createPostgresClusterObjects(ctx context.Context, cl
 		err = r.createOrPatchDefaultMetrics(ctx, cluster)
 		if err != nil {
 			log.FromContext(ctx).Error(err, "while creating or patching the default monitoring queries")
+		}
+		if r.errorBegins(cluster, reportedErrorsOfDefaultMonitoringQueries, err) {
 			r.Recorder.Eventf(cluster, "Warning", "DefaultMonitoringQueriesError",
 				"Unable to create or patch the default monitoring queries: %v", err)
 		}

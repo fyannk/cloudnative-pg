@@ -114,6 +114,11 @@ type ClusterReconciler struct {
 
 	// nodeStatusUnavailablePolicy is applied when nodeStatusSource is none
 	nodeStatusUnavailablePolicy string
+
+	// reportedErrors holds the errors reported by an event on a Cluster from
+	// a path retried without backoff, for them to be reported when they
+	// begin and not at each reconciliation
+	reportedErrors stateTracker
 }
 
 // NewClusterReconciler creates a new ClusterReconciler initializing it
@@ -194,6 +199,7 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 
 	if cluster == nil || cluster.GetDeletionTimestamp() != nil {
+		r.forgetReportedErrors(req.NamespacedName)
 		if err := r.deleteDanglingMonitoringQueries(ctx, req.Namespace); err != nil {
 			contextLogger.Error(
 				err,
@@ -764,10 +770,13 @@ func (r *ClusterReconciler) ensureNoFailoverOnFullDisk(
 	// resized: a larger size, from the cluster or from autoGrow, is the way
 	// out for the instances. A failure is reported and must hide neither the
 	// phase above nor its requeue.
-	if _, err := persistentvolumeclaim.ReconcileExisting(
+	_, err := persistentvolumeclaim.ReconcileExisting(
 		ctx, r.Client, r.Recorder, cluster, resources.pvcs.Items, instances,
-	); err != nil {
+	)
+	if err != nil {
 		contextLogger.Error(err, "Cannot reconcile the PVCs while an instance has no disk space left")
+	}
+	if r.errorBegins(cluster, reportedErrorsOfPVCs, err) {
 		recordReconciliationError(r.Recorder, cluster, err)
 	}
 
@@ -951,10 +960,13 @@ func (r *ClusterReconciler) growVolumesDuringInstanceJob(
 	if !persistentvolumeclaim.HasAutoGrow(cluster) {
 		return
 	}
-	if _, err := persistentvolumeclaim.ReconcileExisting(
+	_, err := persistentvolumeclaim.ReconcileExisting(
 		ctx, r.Client, r.Recorder, cluster, resources.pvcs.Items, instancesStatus,
-	); err != nil {
+	)
+	if err != nil {
 		log.FromContext(ctx).Error(err, "Cannot reconcile the PVCs while an instance Job is running")
+	}
+	if r.errorBegins(cluster, reportedErrorsOfPVCs, err) {
 		recordReconciliationError(r.Recorder, cluster, err)
 	}
 }
@@ -1877,4 +1889,34 @@ func (r *ClusterReconciler) mapNodeToClusters() handler.MapFunc {
 		}
 		return requests
 	}
+}
+
+const (
+	// reportedErrorsOfPVCs tracks the errors of the PVC reconciliation run
+	// while an instance has no disk space left or a Job creates an instance
+	reportedErrorsOfPVCs = "pvcs"
+
+	// reportedErrorsOfDefaultMonitoringQueries tracks the errors of the copy
+	// of the default monitoring queries
+	reportedErrorsOfDefaultMonitoringQueries = "defaultMonitoringQueries"
+)
+
+// forgetReportedErrors forgets the errors reported on a Cluster
+func (r *ClusterReconciler) forgetReportedErrors(key types.NamespacedName) {
+	for _, path := range []string{reportedErrorsOfPVCs, reportedErrorsOfDefaultMonitoringQueries} {
+		r.reportedErrors.begins(key.String()+"/"+path, "")
+	}
+}
+
+// errorBegins tells whether the error of a path of the reconciliation that is
+// retried without backoff is to be reported: when it begins or changes, as
+// repeated at each reconciliation it would use up the event budget of the
+// Cluster. No error forgets the previous one.
+func (r *ClusterReconciler) errorBegins(cluster *apiv1.Cluster, path string, err error) bool {
+	key := client.ObjectKeyFromObject(cluster).String() + "/" + path
+	if err == nil {
+		r.reportedErrors.begins(key, "")
+		return false
+	}
+	return r.reportedErrors.begins(key, err.Error())
 }
