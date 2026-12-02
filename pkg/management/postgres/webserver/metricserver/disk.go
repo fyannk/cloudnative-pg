@@ -21,6 +21,7 @@ package metricserver
 
 import (
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
@@ -37,11 +38,16 @@ type diskMetrics struct {
 	UsedBytes      *prometheus.GaugeVec
 	Inodes         *prometheus.GaugeVec
 	InodesFree     *prometheus.GaugeVec
+
+	// mu makes the replacement of the series atomic for a concurrent
+	// scrape, which would otherwise see them reset and not set again yet
+	mu *sync.Mutex
 }
 
 func newDiskMetrics() diskMetrics {
 	subsystem := "disk"
 	return diskMetrics{
+		mu: &sync.Mutex{},
 		TotalBytes: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: PrometheusNamespace,
 			Subsystem: subsystem,
@@ -98,6 +104,8 @@ func (d diskMetrics) describe(ch chan<- *prometheus.Desc) {
 }
 
 func (d diskMetrics) collect(ch chan<- prometheus.Metric) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.TotalBytes.Collect(ch)
 	d.AvailableBytes.Collect(ch)
 	d.UsedBytes.Collect(ch)
@@ -130,9 +138,11 @@ const diskCollectTimeout = 5 * time.Second
 // collectDiskMetrics reads the filesystem of each volume of the instance.
 // A volume that cannot be read is left out, and the others are reported.
 func collectDiskMetrics(e *Exporter) error {
-	e.Metrics.Disk.reset()
-
 	usages, err := volumeusage.GetWithTimeout(e.diskPaths, e.statfs, diskCollectTimeout)
+
+	e.Metrics.Disk.mu.Lock()
+	defer e.Metrics.Disk.mu.Unlock()
+	e.Metrics.Disk.reset()
 	for _, usage := range usages {
 		e.Metrics.Disk.TotalBytes.WithLabelValues(usage.Volume).Set(float64(usage.TotalBytes))
 		e.Metrics.Disk.AvailableBytes.WithLabelValues(usage.Volume).Set(float64(usage.AvailableBytes))

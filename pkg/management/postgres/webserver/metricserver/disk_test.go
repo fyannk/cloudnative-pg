@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
@@ -120,6 +121,38 @@ var _ = Describe("disk metrics", func() {
 			BeNumerically("<=", total))
 		Expect(gaugeValue(exporter.Metrics.Disk.UsedBytes.WithLabelValues("wal"))).To(
 			BeNumerically("<=", total))
+	})
+
+	// Two scrapes can run together: one must never see the series of the
+	// other reset and not set again, while the filesystems are being read
+	It("never shows a concurrent scrape the series while they are replaced", func() {
+		values := map[string]syscall.Statfs_t{
+			exporter.diskPaths.PgData: {Bsize: 4096, Blocks: 100, Bfree: 40, Bavail: 30, Files: 50, Ffree: 10},
+		}
+		read := fakeStatfs(values, nil)
+		Expect(collectDiskMetrics(exporter)).To(Succeed())
+		exporter.statfs = func(path string, stat *syscall.Statfs_t) error {
+			time.Sleep(20 * time.Millisecond)
+			return read(path, stat)
+		}
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			defer GinkgoRecover()
+			Expect(collectDiskMetrics(exporter)).To(Succeed())
+		}()
+		for {
+			ch := make(chan prometheus.Metric, 16)
+			exporter.Metrics.Disk.collect(ch)
+			close(ch)
+			Expect(ch).To(HaveLen(5))
+			select {
+			case <-done:
+				return
+			default:
+			}
+		}
 	})
 
 	It("computes the bytes from the blocks and reports the inodes", func() {
