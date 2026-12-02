@@ -80,13 +80,13 @@ func (r *ClusterReconciler) reconcileTargetPrimaryFromPods(
 		case isPrimaryOnUnschedulableNode:
 			contextLogger.Info("Primary is running on an unschedulable node, will try switching over",
 				"node", primary.Node, "primary", primary.Pod.Name)
-			return r.setPrimaryOnSchedulableNode(ctx, cluster, status, &primary,
+			return r.setPrimaryOnSchedulableNode(ctx, cluster, status, &primary, true,
 				fmt.Sprintf("Current primary is running on unschedulable node %v", primary.Node),
 				fmt.Sprintf("primary instance was running on unschedulable node %v", primary.Node))
 		case r.isEvictionRequested(&primary):
 			contextLogger.Info("Eviction of the primary requested, will try switching over",
 				"node", primary.Node, "primary", primary.Pod.Name)
-			return r.setPrimaryOnSchedulableNode(ctx, cluster, status, &primary,
+			return r.setPrimaryOnSchedulableNode(ctx, cluster, status, &primary, false,
 				"An eviction of the current primary was requested",
 				"an eviction of the primary instance was requested")
 		}
@@ -318,13 +318,18 @@ func (r *ClusterReconciler) isEvictionRequested(instance *postgres.PostgresqlSta
 // setPrimaryOnSchedulableNode picks the next primary on a schedulable node,
 // when the current one must leave its node: a drain is in progress, or its
 // eviction was requested. Candidates on a draining node or whose own
-// eviction was requested are skipped. The event cause opens the Event, and the
-// reason is reported in the phase.
+// eviction was requested are skipped. While the node is drained, the
+// replicas on it are moved first and only the replicas on other nodes are
+// candidates; when only the eviction of the primary was requested, its node
+// stays usable, and its replicas are candidates after the ones on other
+// nodes. The event cause opens the Event, and the reason is reported in the
+// phase.
 func (r *ClusterReconciler) setPrimaryOnSchedulableNode(
 	ctx context.Context,
 	cluster *apiv1.Cluster,
 	status postgres.PostgresqlStatusList,
 	primaryPod *postgres.PostgresqlStatus,
+	nodeDraining bool,
 	eventCause string,
 	reason string,
 ) (string, error) {
@@ -342,7 +347,7 @@ func (r *ClusterReconciler) setPrimaryOnSchedulableNode(
 		// e.g an instance is being joined
 		(cluster.Spec.Instances != cluster.Status.ReadyInstances ||
 			// e.g. we want all instances to be moved to a schedulable node before triggering the switchover
-			len(podsOnOtherNodes.Items) < cluster.Spec.Instances-1) {
+			(nodeDraining && len(podsOnOtherNodes.Items) < cluster.Spec.Instances-1)) {
 		contextLogger.Info("Current primary is running on unschedulable node and something is already in progress",
 			"currentPrimary", primaryPod.Pod.Name,
 			"podsOnOtherNodes", len(podsOnOtherNodes.Items),
@@ -358,8 +363,18 @@ func (r *ClusterReconciler) setPrimaryOnSchedulableNode(
 	// and the operator would be waiting for it to be rescheduled to a different node indefinitely if the PVC used can not
 	// be moved between nodes, e.g. local-path-provisioner on Kind.
 
+	candidates := podsOnOtherNodes.Items
+	if !nodeDraining {
+		for _, instance := range status.Items {
+			if instance.Node == primaryPod.Node && instance.Pod != nil && primaryPod.Pod != nil &&
+				instance.Pod.Name != primaryPod.Pod.Name {
+				candidates = append(candidates, instance)
+			}
+		}
+	}
+
 	// Start looking for the next primary among the pods
-	for _, candidate := range podsOnOtherNodes.Items {
+	for _, candidate := range candidates {
 		// If candidate on an unschedulable node too, skip it
 		if status, _ := r.isInstanceOnDrainingNode(ctx, &candidate); status {
 			continue

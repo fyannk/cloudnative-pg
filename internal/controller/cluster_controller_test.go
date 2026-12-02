@@ -1150,7 +1150,7 @@ var _ = Describe("The new primary chosen when the primary leaves its node", func
 	}
 
 	switchOver := func(ctx context.Context, r *ClusterReconciler, status postgres.PostgresqlStatusList) string {
-		newPrimary, err := r.setPrimaryOnSchedulableNode(ctx, cluster, status, &status.Items[0],
+		newPrimary, err := r.setPrimaryOnSchedulableNode(ctx, cluster, status, &status.Items[0], false,
 			"An eviction of the current primary was requested", "an eviction of the primary instance was requested")
 		Expect(err).ToNot(HaveOccurred())
 		return newPrimary
@@ -1160,6 +1160,34 @@ var _ = Describe("The new primary chosen when the primary leaves its node", func
 		status := instances(evictionRequested(time.Minute), evictionRequested(time.Minute), nil)
 		Expect(switchOver(ctx, reconciler(10*time.Minute), status)).To(Equal(cluster.Name + "-3"))
 		Expect(cluster.Status.TargetPrimary).To(Equal(cluster.Name + "-3"))
+	})
+
+	// onPrimaryNode moves an instance to the node of the primary
+	onPrimaryNode := func(status postgres.PostgresqlStatusList, idx int) {
+		status.Items[idx].Node = status.Items[0].Node
+		status.Items[idx].Pod.Spec.NodeName = status.Items[0].Node
+	}
+
+	It("switches over to a replica on the node of the primary, which is not drained", func(ctx SpecContext) {
+		status := instances(evictionRequested(time.Minute), nil, evictionRequested(time.Minute))
+		onPrimaryNode(status, 1)
+		Expect(switchOver(ctx, reconciler(10*time.Minute), status)).To(Equal(cluster.Name + "-2"))
+	})
+
+	It("prefers a replica on another node to one on the node of the primary", func(ctx SpecContext) {
+		status := instances(evictionRequested(time.Minute), nil, nil)
+		onPrimaryNode(status, 1)
+		Expect(switchOver(ctx, reconciler(10*time.Minute), status)).To(Equal(cluster.Name + "-3"))
+	})
+
+	It("waits for the replicas to leave a drained node", func(ctx SpecContext) {
+		status := instances(nil, nil, nil)
+		onPrimaryNode(status, 1)
+		r := reconciler(10 * time.Minute)
+		newPrimary, err := r.setPrimaryOnSchedulableNode(ctx, cluster, status, &status.Items[0], true,
+			"Current primary is running on unschedulable node", "primary instance was running on unschedulable node")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(newPrimary).To(BeEmpty())
 	})
 
 	It("skips a replica whose request never expires, with no maximum age", func(ctx SpecContext) {
