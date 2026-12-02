@@ -201,6 +201,20 @@ func (r *PoolerReconciler) updateRBAC(
 	pooler *apiv1.Pooler,
 	resources *poolerManagedResources,
 ) error {
+	if err := r.updateRole(ctx, pooler, resources); err != nil {
+		return err
+	}
+	return r.updateRoleBinding(ctx, pooler, resources)
+}
+
+// updateRole creates the Role of the Pooler, or brings the existing one to
+// its rules and to the metadata rules, which reach it as they reach the
+// ServiceAccount: a rule added or changed after its creation
+func (r *PoolerReconciler) updateRole(
+	ctx context.Context,
+	pooler *apiv1.Pooler,
+	resources *poolerManagedResources,
+) error {
 	contextLog := log.FromContext(ctx)
 
 	role := pgbouncer.Role(pooler)
@@ -210,19 +224,32 @@ func (r *PoolerReconciler) updateRBAC(
 		}
 
 		contextLog.Info("Creating role")
-		err := r.Create(ctx, role)
-		if err != nil && !apierrs.IsAlreadyExists(err) {
+		if err := r.Create(ctx, role); err != nil && !apierrs.IsAlreadyExists(err) {
 			return err
 		}
 		resources.Role = role
-	} else if !reflect.DeepEqual(role.Rules, resources.Role.Rules) || !isReconcileLabelled(resources.Role) {
-		contextLog.Info("Updating role")
-		resources.Role.Rules = role.Rules
-		utils.LabelReconciled(&resources.Role.ObjectMeta)
-		if err := r.Update(ctx, resources.Role); err != nil {
-			return err
-		}
+		return nil
 	}
+
+	origRole := resources.Role.DeepCopy()
+	resources.Role.Rules = role.Rules
+	pooler.ApplyMetadataTo(&resources.Role.ObjectMeta, metadatarules.All)
+	utils.LabelReconciled(&resources.Role.ObjectMeta)
+	if reflect.DeepEqual(origRole, resources.Role) {
+		return nil
+	}
+	contextLog.Info("Updating role")
+	return r.Update(ctx, resources.Role)
+}
+
+// updateRoleBinding creates the RoleBinding of the Pooler, or brings the
+// existing one to its subjects, its role and the metadata rules
+func (r *PoolerReconciler) updateRoleBinding(
+	ctx context.Context,
+	pooler *apiv1.Pooler,
+	resources *poolerManagedResources,
+) error {
+	contextLog := log.FromContext(ctx)
 
 	roleBinding := pgbouncer.RoleBinding(pooler, pooler.GetServiceAccountName())
 	if resources.RoleBinding == nil {
@@ -235,18 +262,18 @@ func (r *PoolerReconciler) updateRBAC(
 			return err
 		}
 		resources.RoleBinding = &roleBinding
-	} else if !reflect.DeepEqual(roleBinding.Subjects, resources.RoleBinding.Subjects) ||
-		!reflect.DeepEqual(roleBinding.RoleRef, resources.RoleBinding.RoleRef) ||
-		!isReconcileLabelled(resources.RoleBinding) {
-		resources.RoleBinding.RoleRef = roleBinding.RoleRef
-		resources.RoleBinding.Subjects = roleBinding.Subjects
-		utils.LabelReconciled(&resources.RoleBinding.ObjectMeta)
-		if err := r.Update(ctx, resources.RoleBinding); err != nil {
-			return err
-		}
+		return nil
 	}
 
-	return nil
+	origRoleBinding := resources.RoleBinding.DeepCopy()
+	resources.RoleBinding.RoleRef = roleBinding.RoleRef
+	resources.RoleBinding.Subjects = roleBinding.Subjects
+	pooler.ApplyMetadataTo(&resources.RoleBinding.ObjectMeta, metadatarules.All)
+	utils.LabelReconciled(&resources.RoleBinding.ObjectMeta)
+	if reflect.DeepEqual(origRoleBinding, resources.RoleBinding) {
+		return nil
+	}
+	return r.Update(ctx, resources.RoleBinding)
 }
 
 // updateServiceAccount update or create the pgbouncer ServiceAccount
