@@ -51,20 +51,14 @@ func reconcileExistingPVCs(
 		return nil
 	}
 
-	contextLogger := log.FromContext(ctx)
-
-	var reconciliationUnits []reconciliationUnit
-
-	if cluster.ShouldResizeInUseVolumes() {
-		reconciliationUnits = append(reconciliationUnits, reconcilePVCQuantity)
-	}
-	if cluster.Spec.StorageConfiguration.PersistentVolumeClaimTemplate != nil {
-		reconciliationUnits = append(reconciliationUnits, reconcileVolumeAttributeClass)
-	}
-
-	if len(reconciliationUnits) == 0 {
+	// nothing can apply: the storage sections are not even looked up, as a
+	// leftover PVC may have lost its own
+	if !cluster.ShouldResizeInUseVolumes() &&
+		cluster.Spec.StorageConfiguration.PersistentVolumeClaimTemplate == nil {
 		return nil
 	}
+
+	contextLogger := log.FromContext(ctx)
 
 	for idx := range pvcs {
 		pvc := &pvcs[idx]
@@ -88,7 +82,7 @@ func reconcileExistingPVCs(
 			return err
 		}
 
-		for _, reconciler := range reconciliationUnits {
+		for _, reconciler := range getReconciliationUnits(cluster, &storageConfiguration) {
 			if err := reconciler(ctx, c, &storageConfiguration, pvc); err != nil {
 				return err
 			}
@@ -96,6 +90,27 @@ func reconcileExistingPVCs(
 	}
 
 	return nil
+}
+
+// getReconciliationUnits returns the reconciliation units enabled by the
+// storage configuration of a PVC role. A PVC is resized when the section of
+// its own role allows it, and the one of PGDATA, `.spec.storage`, too: disabling
+// the resize there freezes every volume. The volume attributes class is
+// reconciled only when the section of PGDATA has a PVC template.
+func getReconciliationUnits(
+	cluster *apiv1.Cluster,
+	storageConfiguration *apiv1.StorageConfiguration,
+) []reconciliationUnit {
+	var reconciliationUnits []reconciliationUnit
+
+	if storageConfiguration.ShouldResizeInUseVolumes() && cluster.ShouldResizeInUseVolumes() {
+		reconciliationUnits = append(reconciliationUnits, reconcilePVCQuantity)
+	}
+	if cluster.Spec.StorageConfiguration.PersistentVolumeClaimTemplate != nil {
+		reconciliationUnits = append(reconciliationUnits, reconcileVolumeAttributeClass)
+	}
+
+	return reconciliationUnits
 }
 
 func reconcileVolumeAttributeClass(
