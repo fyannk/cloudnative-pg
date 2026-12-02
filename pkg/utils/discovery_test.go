@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -143,7 +144,7 @@ var _ = Describe("Probing an optional API", func() {
 
 	It("reports an API that can be listed", func(ctx SpecContext) {
 		reader := fake.NewClientBuilder().WithScheme(scheme.Scheme).Build()
-		Expect(ProbeListable(ctx, reader, &corev1.ConfigMapList{}, nil)).To(BeTrue())
+		Expect(ProbeListable(ctx, reader, &corev1.ConfigMapList{}, nil, 0)).To(BeTrue())
 	})
 
 	It("disables an API the operator is forbidden to list, or not installed", func(ctx SpecContext) {
@@ -152,14 +153,14 @@ var _ = Describe("Probing an optional API", func() {
 			apierrors.NewNotFound(schema.GroupResource{Resource: "configmaps"}, ""),
 			&meta.NoKindMatchError{GroupKind: schema.GroupKind{Kind: "PodMonitor"}},
 		} {
-			available, _, probeErr := ProbeListable(ctx, listError(err), &corev1.ConfigMapList{}, nil)
+			available, _, probeErr := ProbeListable(ctx, listError(err), &corev1.ConfigMapList{}, nil, 0)
 			Expect(probeErr).ToNot(HaveOccurred())
 			Expect(available).To(BeFalse())
 		}
 	})
 
 	It("returns any other error instead of disabling the API", func(ctx SpecContext) {
-		_, _, err := ProbeListable(ctx, listError(errors.New("timeout")), &corev1.ConfigMapList{}, nil)
+		_, _, err := ProbeListable(ctx, listError(errors.New("timeout")), &corev1.ConfigMapList{}, nil, 0)
 		Expect(err).To(MatchError("timeout"))
 	})
 
@@ -168,11 +169,30 @@ var _ = Describe("Probing an optional API", func() {
 			Reader:    fake.NewClientBuilder().WithScheme(scheme.Scheme).Build(),
 			forbidden: "locked",
 		}
-		Expect(ProbeListable(ctx, reader, &corev1.ConfigMapList{}, []string{"open"})).To(BeTrue())
-		available, refusedIn, err := ProbeListable(ctx, reader, &corev1.ConfigMapList{}, []string{"open", "locked"})
+		Expect(ProbeListable(ctx, reader, &corev1.ConfigMapList{}, []string{"open"}, 0)).To(BeTrue())
+		available, refusedIn, err := ProbeListable(ctx, reader, &corev1.ConfigMapList{}, []string{"open", "locked"}, 0)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(available).To(BeFalse())
 		Expect(refusedIn).To(Equal("locked"))
+	})
+
+	// many watched namespaces must not add up to the timeout of one List
+	It("bounds each List by the timeout, not the whole probe", func(ctx SpecContext) {
+		reader := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithInterceptorFuncs(interceptor.Funcs{
+			List: func(ctx context.Context, _ client.WithWatch, _ client.ObjectList, _ ...client.ListOption) error {
+				select {
+				case <-time.After(20 * time.Millisecond):
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			},
+		}).Build()
+		namespaces := []string{"a", "b", "c", "d", "e"}
+		Expect(ProbeListable(ctx, reader, &corev1.ConfigMapList{}, namespaces, 50*time.Millisecond)).To(BeTrue())
+
+		_, _, err := ProbeListable(ctx, reader, &corev1.ConfigMapList{}, namespaces, 5*time.Millisecond)
+		Expect(err).To(MatchError(context.DeadlineExceeded))
 	})
 })
 

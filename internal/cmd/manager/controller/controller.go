@@ -565,10 +565,9 @@ func probeOptionalAPIs(ctx context.Context, c client.Reader, conf *configuration
 			setupLog.Info("Optional API disabled by configuration", "api", name)
 			return nil
 		}
-		// an API server that does not answer must stop the start, not hang it
-		probeCtx, cancel := context.WithTimeout(ctx, optionalAPIProbeTimeout)
-		defer cancel()
-		available, refusedIn, err := utils.ProbeListable(probeCtx, c, list, scopes)
+		// an API server that does not answer must stop the start, not hang
+		// it: each List is bounded, so many watched namespaces add up
+		available, refusedIn, err := utils.ProbeListable(ctx, c, list, scopes, optionalAPIProbeTimeout)
 		if err != nil {
 			setupLog.Error(err, "unable to probe an optional API", "api", name)
 			return err
@@ -610,7 +609,8 @@ func probeOptionalAPIs(ctx context.Context, c client.Reader, conf *configuration
 	return nil
 }
 
-// optionalAPIProbeTimeout bounds the probe of each optional API at startup
+// optionalAPIProbeTimeout bounds each List of the probe of an optional API
+// at startup
 var optionalAPIProbeTimeout = 30 * time.Second
 
 // logProxyPropagation tells which proxy settings of the operator reach the
