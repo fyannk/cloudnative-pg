@@ -1348,6 +1348,11 @@ const (
 	// growing it would hide the failure
 	ConditionReasonWALArchivingFailing ConditionReason = "WALArchivingFailing"
 
+	// ConditionReasonVolumeExpansionInfeasible means a volume above its
+	// autoGrow threshold has a PVC whose expansion the storage driver found
+	// infeasible: Kubernetes does not retry it
+	ConditionReasonVolumeExpansionInfeasible ConditionReason = "VolumeExpansionInfeasible"
+
 	// ConditionReasonVolumeAutoGrowResumed means no volume above its autoGrow
 	// threshold is stopped anymore
 	ConditionReasonVolumeAutoGrowResumed ConditionReason = "VolumeAutoGrowResumed"
