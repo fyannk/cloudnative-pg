@@ -106,6 +106,11 @@ type ClusterReconciler struct {
 	drainTaints    []string
 	rolloutManager *rolloutManager.Manager
 	admission      *guard.Admission[*apiv1.Cluster]
+
+	// reportedErrors holds the errors reported by an event on a Cluster from
+	// a path retried without backoff, for them to be reported when they
+	// begin and not at each reconciliation
+	reportedErrors stateTracker
 }
 
 // NewClusterReconciler creates a new ClusterReconciler initializing it
@@ -182,6 +187,7 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 
 	if cluster == nil || cluster.GetDeletionTimestamp() != nil {
+		r.forgetReportedErrors(req.NamespacedName)
 		if err := r.deleteDanglingMonitoringQueries(ctx, req.Namespace); err != nil {
 			contextLogger.Error(
 				err,
@@ -1861,4 +1867,30 @@ func (r *ClusterReconciler) mapNodeToClusters() handler.MapFunc {
 		}
 		return requests
 	}
+}
+
+const (
+	// reportedErrorsOfDefaultMonitoringQueries tracks the errors of the copy
+	// of the default monitoring queries
+	reportedErrorsOfDefaultMonitoringQueries = "defaultMonitoringQueries"
+)
+
+// forgetReportedErrors forgets the errors reported on a Cluster
+func (r *ClusterReconciler) forgetReportedErrors(key types.NamespacedName) {
+	for _, path := range []string{reportedErrorsOfDefaultMonitoringQueries} {
+		r.reportedErrors.begins(key.String()+"/"+path, "")
+	}
+}
+
+// errorBegins tells whether the error of a path of the reconciliation that is
+// retried without backoff is to be reported: when it begins or changes, as
+// repeated at each reconciliation it would use up the event budget of the
+// Cluster. No error forgets the previous one.
+func (r *ClusterReconciler) errorBegins(cluster *apiv1.Cluster, path string, err error) bool {
+	key := client.ObjectKeyFromObject(cluster).String() + "/" + path
+	if err == nil {
+		r.reportedErrors.begins(key, "")
+		return false
+	}
+	return r.reportedErrors.begins(key, err.Error())
 }

@@ -157,7 +157,18 @@ func (r *ClusterReconciler) ensureFailoverQuorumObjectExists(ctx context.Context
 	}
 	cluster.SetInheritedDataAndOwnership(&failoverQuorum.ObjectMeta)
 
-	err := r.Create(ctx, &failoverQuorum)
+	// Under a ResourceQuota, creating an object that already exists consumes
+	// quota, or is rejected when the quota is full: only create it when missing
+	var existing apiv1.FailoverQuorum
+	found, err := getIfExists(ctx, r.Client, client.ObjectKeyFromObject(&failoverQuorum), &existing)
+	if err != nil {
+		return err
+	}
+	if found {
+		return nil
+	}
+
+	err = r.Create(ctx, &failoverQuorum)
 	if err != nil && !apierrs.IsAlreadyExists(err) {
 		log.FromContext(ctx).Error(err, "Unable to create the FailoverQuorum", "object", failoverQuorum)
 		return err
