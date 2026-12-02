@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -151,22 +152,67 @@ func getOperatorPods(ctx context.Context, deployment appsv1.Deployment) ([]corev
 }
 
 // operatorConfiguration reads the configuration of the operator the way the
-// operator reads it, from the environment of its manager container, so that
-// the names of its own objects resolve with the same defaults and derivations.
-// A value coming from a reference, such as the namespace from the Downward
-// API, is the one the Deployment implies; values set through envFrom or the
-// configuration objects are not seen.
-func operatorConfiguration(deployment appsv1.Deployment) *configuration.Data {
+// operator reads it, so that the names of its own objects resolve with the
+// same defaults and derivations: the environment of its manager container,
+// envFrom first, then the configuration ConfigMap and Secret named in its
+// arguments, each source overriding the previous ones. A value coming from a
+// reference, such as the namespace from the Downward API, is the one the
+// Deployment implies. A source that cannot be read is left out: the report
+// shows what it can.
+func operatorConfiguration(ctx context.Context, deployment appsv1.Deployment) *configuration.Data {
 	data := map[string]string{}
 	if container := getManagerContainer(deployment); container != nil {
+		for _, source := range container.EnvFrom {
+			switch {
+			case source.ConfigMapRef != nil:
+				for key, value := range readConfigMapData(ctx, deployment.Namespace, source.ConfigMapRef.Name) {
+					data[source.Prefix+key] = value
+				}
+			case source.SecretRef != nil:
+				for key, value := range readSecretData(ctx, deployment.Namespace, source.SecretRef.Name) {
+					data[source.Prefix+key] = value
+				}
+			}
+		}
 		for _, env := range container.Env {
 			if env.Value != "" {
 				data[env.Name] = env.Value
 			}
 		}
 	}
+	if name, _ := getOperatorConfigMapName(deployment); name != "" {
+		maps.Copy(data, readConfigMapData(ctx, deployment.Namespace, name))
+	}
+	if name, _ := getOperatorConfigSecretName(deployment); name != "" {
+		maps.Copy(data, readSecretData(ctx, deployment.Namespace, name))
+	}
 	data["OPERATOR_NAMESPACE"] = deployment.Namespace
 	return configuration.NewFromData(data)
+}
+
+// readConfigMapData returns the data of a ConfigMap, nothing when it cannot
+// be read
+func readConfigMapData(ctx context.Context, namespace, name string) map[string]string {
+	var configMap corev1.ConfigMap
+	if err := plugin.Client.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, &configMap); err != nil {
+		log.FromContext(ctx).Debug("cannot read a ConfigMap of the operator configuration", "name", name, "err", err)
+		return nil
+	}
+	return configMap.Data
+}
+
+// readSecretData returns the data of a Secret, nothing when it cannot be read
+func readSecretData(ctx context.Context, namespace, name string) map[string]string {
+	var secret corev1.Secret
+	if err := plugin.Client.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, &secret); err != nil {
+		log.FromContext(ctx).Debug("cannot read a Secret of the operator configuration", "name", name, "err", err)
+		return nil
+	}
+	data := make(map[string]string, len(secret.Data))
+	for key, value := range secret.Data {
+		data[key] = string(value)
+	}
+	return data
 }
 
 // webhookSecretName returns the name of the Secret holding the webhook
@@ -190,7 +236,7 @@ func webhookSecretName(deployment appsv1.Deployment, conf *configuration.Data) s
 func getOperatorSecrets(ctx context.Context, deployment appsv1.Deployment) ([]corev1.Secret, error) {
 	contextLogger := log.FromContext(ctx)
 	operatorNamespace := deployment.GetNamespace()
-	conf := operatorConfiguration(deployment)
+	conf := operatorConfiguration(ctx, deployment)
 
 	secretNames := []string{
 		webhookSecretName(deployment, conf),

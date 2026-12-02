@@ -247,11 +247,12 @@ var _ = Describe("Operator objects from the Deployment", func() {
 	})
 
 	Context("the configuration of the operator", func() {
-		It("is read from the manager container, not from this process", func() {
+		It("is read from the manager container, not from this process", func(ctx SpecContext) {
+			withObjects()
 			Expect(os.Setenv("CA_SECRET_NAME", "from-the-plugin-process")).To(Succeed())
 			DeferCleanup(os.Unsetenv, "CA_SECRET_NAME")
 
-			conf := operatorConfiguration(*toto)
+			conf := operatorConfiguration(ctx, *toto)
 			Expect(conf.OperatorDeploymentName).To(Equal("cnpg-toto"))
 			Expect(conf.OperatorNamespace).To(Equal(operatorsNamespace))
 			Expect(conf.GetCaSecretName()).To(Equal("cnpg-toto-ca-secret"))
@@ -259,17 +260,55 @@ var _ = Describe("Operator objects from the Deployment", func() {
 			Expect(conf.GetLeaderElectionID()).To(Equal("cnpg-toto.cnpg.io"))
 		})
 
-		It("resolves the historical names for a stock Deployment", func() {
+		// The operator reads its configuration from envFrom, its environment,
+		// then its ConfigMap and Secret: the report must resolve the same names
+		It("is read from envFrom and from the configuration objects, as the operator does",
+			func(ctx SpecContext) {
+				withObjects(
+					&corev1.ConfigMap{
+						ObjectMeta: metav1.ObjectMeta{Name: "env", Namespace: operatorsNamespace},
+						Data: map[string]string{
+							"CA_SECRET_NAME": "from-env-from", "WEBHOOK_SERVICE_NAME": "from-env-from",
+						},
+					},
+					&corev1.ConfigMap{
+						ObjectMeta: metav1.ObjectMeta{Name: "settings", Namespace: operatorsNamespace},
+						Data:       map[string]string{"CA_SECRET_NAME": "from-the-configmap"},
+					},
+					&corev1.Secret{
+						ObjectMeta: metav1.ObjectMeta{Name: "secret-settings", Namespace: operatorsNamespace},
+						Data:       map[string][]byte{"MUTATING_WEBHOOK_CONFIGURATION_NAME": []byte("from-the-secret")},
+					},
+				)
+				configured := toto.DeepCopy()
+				manager := &configured.Spec.Template.Spec.Containers[0]
+				manager.EnvFrom = []corev1.EnvFromSource{
+					{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "env"}}},
+					{ConfigMapRef: &corev1.ConfigMapEnvSource{
+						LocalObjectReference: corev1.LocalObjectReference{Name: "missing"},
+					}},
+				}
+				manager.Args = []string{"controller", "--config-map-name=settings", "--secret-name=secret-settings"}
+
+				conf := operatorConfiguration(ctx, *configured)
+				Expect(conf.GetWebhookServiceName()).To(Equal("from-env-from"))
+				Expect(conf.GetCaSecretName()).To(Equal("from-the-configmap"))
+				Expect(conf.GetMutatingWebhookConfigurationName()).To(Equal("from-the-secret"))
+			})
+
+		It("resolves the historical names for a stock Deployment", func(ctx SpecContext) {
+			withObjects()
 			stock := operatorDeployment("cnpg-controller-manager",
 				map[string]string{"app.kubernetes.io/name": "cloudnative-pg"}, nil)
-			conf := operatorConfiguration(*stock)
+			conf := operatorConfiguration(ctx, *stock)
 			Expect(conf.GetCaSecretName()).To(Equal("cnpg-ca-secret"))
 			Expect(conf.GetWebhookSecretName()).To(Equal("cnpg-webhook-cert"))
 			Expect(conf.GetMutatingWebhookConfigurationName()).To(Equal("cnpg-mutating-webhook-configuration"))
 		})
 
-		It("takes the webhook Secret from the mount, then from the names", func() {
-			conf := operatorConfiguration(*toto)
+		It("takes the webhook Secret from the mount, then from the names", func(ctx SpecContext) {
+			withObjects()
+			conf := operatorConfiguration(ctx, *toto)
 			Expect(webhookSecretName(*toto, conf)).To(Equal("cnpg-toto-webhook-cert"))
 
 			renamed := toto.DeepCopy()
@@ -281,7 +320,7 @@ var _ = Describe("Operator objects from the Deployment", func() {
 				corev1.EnvVar{Name: "WEBHOOK_CERT_DIR", Value: "/run/secrets/webhook"})
 			external.Spec.Template.Spec.Containers[0].VolumeMounts[0].MountPath = "/run/secrets/webhook"
 			external.Spec.Template.Spec.Volumes[0].Secret.SecretName = "cert-manager-tls"
-			Expect(webhookSecretName(*external, operatorConfiguration(*external))).To(Equal("cert-manager-tls"))
+			Expect(webhookSecretName(*external, operatorConfiguration(ctx, *external))).To(Equal("cert-manager-tls"))
 
 			unmounted := toto.DeepCopy()
 			unmounted.Spec.Template.Spec.Volumes = nil

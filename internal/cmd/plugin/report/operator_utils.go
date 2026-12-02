@@ -48,7 +48,7 @@ func getWebhooks(
 	*admissionregistrationv1.ValidatingWebhookConfigurationList,
 	error,
 ) {
-	conf := operatorConfiguration(deployment)
+	conf := operatorConfiguration(ctx, deployment)
 	mWebhookConfig := admissionregistrationv1.MutatingWebhookConfigurationList{}
 	vWebhookConfig := admissionregistrationv1.ValidatingWebhookConfigurationList{}
 
