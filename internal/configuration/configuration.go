@@ -192,6 +192,11 @@ type Data struct {
 	// be disabled when the webhook configurations are managed externally (e.g.
 	// by cert-manager's CA injector or by GitOps).
 	ManageWebhookConfigurations bool `json:"manageWebhookConfigurations" env:"MANAGE_WEBHOOK_CONFIGURATIONS"`
+
+	// AutoGrowEnabled is true when the operator grows the volumes whose
+	// storage section has autoGrow. Disabled by default: the autoGrow
+	// sections are then accepted and ignored, as upstream has no autoGrow.
+	AutoGrowEnabled bool `json:"autoGrowEnabled" env:"AUTOGROW_ENABLED"`
 }
 
 // Current is the configuration used by the operator

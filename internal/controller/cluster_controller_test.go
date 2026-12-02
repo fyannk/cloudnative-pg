@@ -20,6 +20,7 @@ SPDX-License-Identifier: Apache-2.0
 package controller
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"time"
@@ -28,14 +29,21 @@ import (
 	volumesnapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrs "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/internal/configuration"
+	schemeBuilder "github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/reconciler/persistentvolumeclaim"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
@@ -2248,5 +2256,225 @@ var _ = Describe("requireWALArchivingPluginOrDelete", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(res.IsZero()).To(BeTrue())
 		Expect(podExists(ctx, replica.Pod.Name)).To(BeTrue())
+	})
+})
+
+// Until this change, a full WAL disk ended the reconciliation before the PVCs
+// were resized: raising the storage size did not free the instance
+var _ = Describe("ensureNoFailoverOnFullDisk", func() {
+	BeforeEach(func() {
+		previous := configuration.Current.AutoGrowEnabled
+		configuration.Current.AutoGrowEnabled = true
+		DeferCleanup(func() { configuration.Current.AutoGrowEnabled = previous })
+	})
+
+	It("still resizes the PVCs while an instance is stopped for lack of WAL space", func(ctx SpecContext) {
+		env := buildTestEnvironment()
+		namespace := newFakeNamespace(env.client)
+		cluster := newFakeCNPGCluster(env.client, namespace)
+		pvcs := generateClusterPVC(env.client, cluster, persistentvolumeclaim.StatusReady)
+		cluster.Spec.StorageConfiguration.Size = "2G"
+
+		full := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: cluster.Name + "-1", Namespace: namespace},
+			Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
+				Name: specs.PostgresContainerName,
+				State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+					ExitCode: apiv1.MissingWALDiskSpaceExitCode,
+				}},
+			}}},
+		}
+		resources := &managedResources{pvcs: corev1.PersistentVolumeClaimList{Items: pvcs}}
+
+		res, err := env.clusterReconciler.ensureNoFailoverOnFullDisk(ctx, cluster, resources,
+			postgres.PostgresqlStatusList{Items: []postgres.PostgresqlStatus{{Pod: full}}})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
+		Expect(cluster.Status.Phase).To(Equal("Not enough disk space"))
+
+		for _, pvc := range pvcs {
+			var stored corev1.PersistentVolumeClaim
+			Expect(env.client.Get(ctx, types.NamespacedName{Name: pvc.Name, Namespace: namespace}, &stored)).
+				To(Succeed())
+			Expect(stored.Spec.Resources.Requests.Storage().String()).To(Equal("2G"))
+		}
+	})
+
+	It("reports the phase even when the PVCs cannot be patched", func(ctx SpecContext) {
+		cluster := &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "cluster-example", Namespace: "default"},
+			Spec: apiv1.ClusterSpec{
+				Instances: 1, StorageConfiguration: apiv1.StorageConfiguration{Size: "2G"},
+			},
+		}
+		pvc := corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "cluster-example-1", Namespace: "default",
+				Labels: map[string]string{utils.PvcRoleLabelName: string(utils.PVCRolePgData)},
+			},
+			Spec: corev1.PersistentVolumeClaimSpec{Resources: corev1.VolumeResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1G")},
+			}},
+		}
+		full := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "cluster-example-1", Namespace: "default"},
+			Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
+				Name: specs.PostgresContainerName,
+				State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+					ExitCode: apiv1.MissingWALDiskSpaceExitCode,
+				}},
+			}}},
+		}
+		recorder := record.NewFakeRecorder(10)
+		r := &ClusterReconciler{
+			Recorder: recorder,
+			Client: fake.NewClientBuilder().WithScheme(schemeBuilder.BuildWithAllKnownScheme()).
+				WithObjects(cluster, &pvc).WithStatusSubresource(cluster).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Patch: func(ctx context.Context, c client.WithWatch, obj client.Object,
+						patch client.Patch, opts ...client.PatchOption,
+					) error {
+						if _, ok := obj.(*corev1.PersistentVolumeClaim); ok {
+							return apierrs.NewInvalid(schema.GroupKind{Kind: "PersistentVolumeClaim"}, obj.GetName(), nil)
+						}
+						return c.Patch(ctx, obj, patch, opts...)
+					},
+				}).Build(),
+		}
+
+		res, err := r.ensureNoFailoverOnFullDisk(ctx, cluster,
+			&managedResources{pvcs: corev1.PersistentVolumeClaimList{Items: []corev1.PersistentVolumeClaim{pvc}}},
+			postgres.PostgresqlStatusList{Items: []postgres.PostgresqlStatus{{Pod: full}}})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res.RequeueAfter).To(Equal(10 * time.Second))
+		Expect(cluster.Status.Phase).To(Equal("Not enough disk space"))
+	})
+
+	// The Job creating a replica can run for hours: the volumes of the
+	// running instances keep filling meanwhile
+	DescribeTable("resizes the PVCs while an instance Job is running, with autoGrow only",
+		func(ctx SpecContext, autoGrow *apiv1.AutoGrowConfiguration, resized bool) {
+			env := buildTestEnvironment()
+			namespace := newFakeNamespace(env.client)
+			cluster := newFakeCNPGCluster(env.client, namespace)
+			pvcs := generateClusterPVC(env.client, cluster, persistentvolumeclaim.StatusReady)
+			previous := pvcs[0].Spec.Resources.Requests.Storage().String()
+			cluster.Spec.StorageConfiguration.Size = "2G"
+			cluster.Spec.StorageConfiguration.AutoGrow = autoGrow
+
+			resources := &managedResources{
+				pvcs: corev1.PersistentVolumeClaimList{Items: pvcs},
+				jobs: batchv1.JobList{Items: []batchv1.Job{{
+					ObjectMeta: metav1.ObjectMeta{Name: cluster.Name + "-2-join", Namespace: namespace},
+					Status:     batchv1.JobStatus{Active: 1},
+				}}},
+			}
+
+			res, err := env.clusterReconciler.reconcileResources(ctx, cluster, resources, postgres.PostgresqlStatusList{})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(res.RequeueAfter).To(BeNumerically(">", 0))
+
+			expected := previous
+			if resized {
+				expected = "2G"
+			}
+			for _, pvc := range pvcs {
+				var stored corev1.PersistentVolumeClaim
+				Expect(env.client.Get(ctx, types.NamespacedName{Name: pvc.Name, Namespace: namespace}, &stored)).
+					To(Succeed())
+				Expect(stored.Spec.Resources.Requests.Storage().String()).To(Equal(expected))
+			}
+		},
+		Entry("with autoGrow", &apiv1.AutoGrowConfiguration{MaxSize: "10G"}, true),
+		Entry("without autoGrow, as upstream", nil, false),
+	)
+
+	// A failed resize while the Job runs is logged, and the Job is still
+	// polled every 5 seconds: an error would put the Cluster under the
+	// growing error backoff instead
+	It("keeps polling an instance Job when a resize fails meanwhile", func(ctx SpecContext) {
+		cluster := &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "cluster-example", Namespace: "default"},
+			Spec: apiv1.ClusterSpec{StorageConfiguration: apiv1.StorageConfiguration{
+				Size: "2G", AutoGrow: &apiv1.AutoGrowConfiguration{MaxSize: "10G"},
+			}},
+		}
+		pvc := corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "cluster-example-1", Namespace: "default",
+				Labels: map[string]string{utils.PvcRoleLabelName: string(utils.PVCRolePgData)},
+			},
+			Spec: corev1.PersistentVolumeClaimSpec{Resources: corev1.VolumeResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1G")},
+			}},
+			Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound},
+		}
+		recorder := record.NewFakeRecorder(10)
+		r := &ClusterReconciler{
+			Recorder: recorder,
+			Client: fake.NewClientBuilder().WithScheme(schemeBuilder.BuildWithAllKnownScheme()).
+				WithObjects(cluster, &pvc).WithStatusSubresource(cluster).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Patch: func(ctx context.Context, c client.WithWatch, obj client.Object,
+						patch client.Patch, opts ...client.PatchOption,
+					) error {
+						if _, ok := obj.(*corev1.PersistentVolumeClaim); ok {
+							return apierrs.NewInvalid(schema.GroupKind{Kind: "PersistentVolumeClaim"}, obj.GetName(), nil)
+						}
+						return c.Patch(ctx, obj, patch, opts...)
+					},
+				}).Build(),
+		}
+
+		res, err := r.reconcileResources(ctx, cluster, &managedResources{
+			pvcs: corev1.PersistentVolumeClaimList{Items: []corev1.PersistentVolumeClaim{pvc}},
+			jobs: batchv1.JobList{Items: []batchv1.Job{{
+				ObjectMeta: metav1.ObjectMeta{Name: "cluster-example-2-join", Namespace: "default"},
+				Status:     batchv1.JobStatus{Active: 1},
+			}}},
+		}, postgres.PostgresqlStatusList{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res.RequeueAfter).To(Equal(5 * time.Second))
+	})
+})
+
+var _ = Describe("The interval of the storage checks", func() {
+	refused := metav1.Condition{
+		Type: string(apiv1.ConditionVolumeExpansionRefused), Status: metav1.ConditionTrue,
+		Reason: string(apiv1.ConditionReasonExpansionForbidden),
+	}
+	withAutoGrow := func(cluster *apiv1.Cluster) {
+		cluster.Spec.StorageConfiguration = apiv1.StorageConfiguration{
+			Size: "1Gi", AutoGrow: &apiv1.AutoGrowConfiguration{},
+		}
+	}
+
+	It("is zero when no storage check applies", func() {
+		Expect(storageRequeueInterval(&apiv1.Cluster{}, nil)).To(BeZero())
+	})
+
+	It("retries a refused expansion", func() {
+		cluster := &apiv1.Cluster{Status: apiv1.ClusterStatus{Conditions: []metav1.Condition{refused}}}
+		Expect(storageRequeueInterval(cluster, nil)).To(Equal(persistentvolumeclaim.VolumeExpansionRetryInterval))
+	})
+
+	enableAutoGrow := func(enabled bool) {
+		previous := configuration.Current.AutoGrowEnabled
+		configuration.Current.AutoGrowEnabled = enabled
+		DeferCleanup(func() { configuration.Current.AutoGrowEnabled = previous })
+	}
+
+	It("keeps the autoGrow check interval while an expansion is refused", func() {
+		enableAutoGrow(true)
+		cluster := &apiv1.Cluster{Status: apiv1.ClusterStatus{Conditions: []metav1.Condition{refused}}}
+		withAutoGrow(cluster)
+		Expect(storageRequeueInterval(cluster, nil)).To(Equal(persistentvolumeclaim.AutoGrowCheckInterval))
+	})
+
+	It("ignores autoGrow when the operator does not enable it", func() {
+		enableAutoGrow(false)
+		cluster := &apiv1.Cluster{}
+		withAutoGrow(cluster)
+		Expect(storageRequeueInterval(cluster, nil)).To(BeZero())
 	})
 })
