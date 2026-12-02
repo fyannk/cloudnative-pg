@@ -431,7 +431,11 @@ above its threshold and:
 - it reached `maxSize` (reason `MaxSizeReached`);
 - it holds the WAL files and the WAL archiving is failing (reason
   `WALArchivingFailing`): the WAL files that cannot be archived are kept, and
-  growing the volume would only hide the failure until `maxSize`.
+  growing the volume would only hide the failure until `maxSize`;
+- the storage driver found the expansion of one of its PVCs infeasible, as
+  reported by the `allocatedResourceStatuses` of the PVC (reason
+  `VolumeExpansionInfeasible`): Kubernetes does not retry such an expansion,
+  and the events of the PVC give its cause.
 
 The WAL archiving is failing when the `ContinuousArchiving` condition of the
 `Cluster` is `False`. Only the instances set this condition, each time they

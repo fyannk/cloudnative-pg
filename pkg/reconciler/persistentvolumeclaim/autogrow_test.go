@@ -424,6 +424,41 @@ var _ = Describe("autoGrow plan", func() {
 		Expect(plan.steps).To(BeEmpty())
 	})
 
+	// An expansion found infeasible is not retried by Kubernetes: the volume
+	// would stay held back, filling up, with nothing said
+	It("says so when the expansion of a PVC is infeasible, above the threshold only", func() {
+		pvcs := dataPVCs("12Gi")
+		pvcs[1].Status.Capacity[corev1.ResourceStorage] = quantity("10Gi")
+		pvcs[1].Status.AllocatedResourceStatuses = map[corev1.ResourceName]corev1.ClaimResourceStatus{
+			corev1.ResourceStorage: corev1.PersistentVolumeClaimControllerResizeInfeasible,
+		}
+
+		plan, err := planAutoGrow(cluster, pvcs, instancesReporting(
+			reporting("1", used("pgdata", 12, 95)), reporting("2")))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(plan.steps).To(BeEmpty())
+		Expect(plan.stops).To(HaveLen(1))
+		Expect(plan.stops[0].reason).To(Equal(apiv1.ConditionReasonVolumeExpansionInfeasible))
+		condition := autoGrowStoppedCondition(plan.stops)
+		Expect(condition.Reason).To(Equal("VolumeExpansionInfeasible"))
+		Expect(condition.Message).To(ContainSubstring(pvcs[1].Name))
+		Expect(condition.Message).To(ContainSubstring("ControllerResizeInfeasible"))
+
+		plan, err = planAutoGrow(cluster, pvcs, instancesReporting(
+			reporting("1", used("pgdata", 12, 50)), reporting("2")))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(plan.steps).To(BeEmpty())
+		Expect(plan.stops).To(BeEmpty())
+
+		// an expansion still in progress is not a stop
+		inProgress := corev1.PersistentVolumeClaimControllerResizeInProgress
+		pvcs[1].Status.AllocatedResourceStatuses[corev1.ResourceStorage] = inProgress
+		plan, err = planAutoGrow(cluster, pvcs, instancesReporting(
+			reporting("1", used("pgdata", 12, 95)), reporting("2")))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(plan.stops).To(BeEmpty())
+	})
+
 	It("ignores a filesystem that is not the one of the PVC", func() {
 		// local-path: the volume is a directory of the node filesystem
 		plan, err := planAutoGrow(cluster, dataPVCs("10Gi"), instancesReporting(reporting("1", used("pgdata", 500, 95))))

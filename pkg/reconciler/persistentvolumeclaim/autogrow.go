@@ -184,6 +184,11 @@ type autoGrowStop struct {
 	reason    apiv1.ConditionReason
 	size      resource.Quantity
 	threshold int
+	// pvcName is the PVC whose expansion is infeasible, with the
+	// VolumeExpansionInfeasible reason
+	pvcName string
+	// resizeStatus is the status of that expansion
+	resizeStatus corev1.ClaimResourceStatus
 }
 
 // autoGrowPlan is what autoGrow decided for the volumes of a cluster
@@ -256,6 +261,33 @@ func hasPendingExpansion(pvc *corev1.PersistentVolumeClaim, size resource.Quanti
 	}
 	capacity, ok := pvc.Status.Capacity[corev1.ResourceStorage]
 	return !ok || capacity.Cmp(*request) < 0
+}
+
+// getInfeasibleStop returns the stop of a volume above its threshold with a
+// PVC whose expansion the storage driver found infeasible, or nil. Such an
+// expansion is not retried by Kubernetes: the PVC never gets its size, and
+// holds the volume back for good.
+func getInfeasibleStop(
+	group pvcGroup,
+	pendingPVCs []*corev1.PersistentVolumeClaim,
+	size resource.Quantity,
+	autoGrow *apiv1.AutoGrowConfiguration,
+	usedPercent float64,
+) *autoGrowStop {
+	if usedPercent < float64(autoGrow.GetThreshold()) {
+		return nil
+	}
+	for _, pvc := range pendingPVCs {
+		switch status := pvc.Status.AllocatedResourceStatuses[corev1.ResourceStorage]; status {
+		case corev1.PersistentVolumeClaimControllerResizeInfeasible,
+			corev1.PersistentVolumeClaimNodeResizeInfeasible:
+			return &autoGrowStop{
+				group: group, reason: apiv1.ConditionReasonVolumeExpansionInfeasible,
+				size: size, threshold: autoGrow.GetThreshold(), pvcName: pvc.Name, resizeStatus: status,
+			}
+		}
+	}
+	return nil
 }
 
 // getPendingExpansions returns the PVCs of a volume that did not get the size
@@ -441,9 +473,13 @@ func planAutoGrow(
 		autoGrow := volume.configuration.AutoGrow
 
 		// a termination for a full volume while the volume is being grown
-		// is the one of the growth in progress
-		if len(getPendingExpansions(groupPVCs, *size, runningInstances)) > 0 {
+		// is the one of the growth in progress. An infeasible expansion is
+		// never completed: without a stop, the volume would fill up silently.
+		if pendingPVCs := getPendingExpansions(groupPVCs, *size, runningInstances); len(pendingPVCs) > 0 {
 			plan.terminations = append(plan.terminations, state.terminations...)
+			if stop := getInfeasibleStop(volume.group, pendingPVCs, *size, autoGrow, state.usedPercent); stop != nil {
+				plan.stops = append(plan.stops, *stop)
+			}
 			continue
 		}
 
@@ -589,6 +625,9 @@ func autoGrowStoppedCondition(stops []autoGrowStop) metav1.Condition {
 		switch stop.reason {
 		case apiv1.ConditionReasonWALArchivingFailing:
 			why = "the WAL archiving is failing, growing the volume would hide it; fix the archiving"
+		case apiv1.ConditionReasonVolumeExpansionInfeasible:
+			why = fmt.Sprintf("the storage driver found the expansion of the PVC %s infeasible (%s) "+
+				"and does not retry it; see the events of the PVC", stop.pvcName, stop.resizeStatus)
 		default:
 			why = "it reached the autoGrow maxSize; raise maxSize, or the size, to grow it again"
 		}

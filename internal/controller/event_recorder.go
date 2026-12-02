@@ -56,6 +56,7 @@ var diagnosticsReasons = map[string]struct{}{
 	string(apiv1.ConditionReasonVolumeResizeCompleted):        {},
 	string(apiv1.ConditionReasonMaxSizeReached):               {},
 	string(apiv1.ConditionReasonWALArchivingFailing):          {},
+	string(apiv1.ConditionReasonVolumeExpansionInfeasible):    {},
 	string(apiv1.ConditionReasonVolumeAutoGrowResumed):        {},
 }
 
