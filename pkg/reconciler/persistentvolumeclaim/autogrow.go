@@ -258,6 +258,36 @@ func hasPendingExpansion(pvc *corev1.PersistentVolumeClaim, size resource.Quanti
 	return !ok || capacity.Cmp(*request) < 0
 }
 
+// getPendingExpansions returns the PVCs of a volume that did not get the size
+// of the previous step yet, the ones of an instance whose Pod does not run
+// excluded
+func getPendingExpansions(
+	pvcs []*corev1.PersistentVolumeClaim,
+	size resource.Quantity,
+	runningInstances map[string]bool,
+) []*corev1.PersistentVolumeClaim {
+	var pending []*corev1.PersistentVolumeClaim
+	for _, pvc := range pvcs {
+		if runningInstances[pvc.Labels[utils.InstanceNameLabelName]] && hasPendingExpansion(pvc, size) {
+			pending = append(pending, pvc)
+		}
+	}
+	return pending
+}
+
+// getRunningInstances returns the instances whose Pod runs. The filesystem of
+// a volume is resized by the kubelet once the volume is mounted, and only a
+// running Pod has it mounted.
+func getRunningInstances(instances postgres.PostgresqlStatusList) map[string]bool {
+	running := make(map[string]bool, len(instances.Items))
+	for _, status := range instances.Items {
+		if status.Pod != nil && status.Pod.Status.Phase == corev1.PodRunning {
+			running[status.Pod.Name] = true
+		}
+	}
+	return running
+}
+
 // isUsageOfVolume tells whether the filesystem reported by an instance is
 // the one of its PVC. A provisioner backing the volumes with a directory,
 // such as local-path or NFS, reports the filesystem holding the directory,
@@ -370,7 +400,10 @@ func getVolumeState(
 // planAutoGrow decides the size of the PVCs of each volume with autoGrow.
 // The PVCs of a volume are grown together, by one step, when the most used
 // of their filesystems crosses the threshold, and only once every PVC of the
-// volume got the size of the previous step.
+// volume got the size of the previous step. The PVC of an instance whose Pod
+// does not run holds nothing back: its filesystem is resized only once a Pod
+// mounts it, and an instance whose Pod cannot be scheduled would otherwise
+// stop the growth of the volume on every other instance.
 func planAutoGrow(
 	cluster *apiv1.Cluster,
 	pvcs []corev1.PersistentVolumeClaim,
@@ -383,6 +416,7 @@ func planAutoGrow(
 	}
 
 	largestRequests := getLargestRequests(pvcs)
+	runningInstances := getRunningInstances(instances)
 	// only the instances set this condition, when they archive a WAL file: a
 	// failure stays reported once nothing is archived anymore
 	archivingFails := cluster.MayArchiveWALs() && meta.IsStatusConditionFalse(
@@ -404,16 +438,15 @@ func planAutoGrow(
 
 		state := getVolumeState(cluster, volume.group, groupPVCs, instances)
 
+		autoGrow := volume.configuration.AutoGrow
+
 		// a termination for a full volume while the volume is being grown
 		// is the one of the growth in progress
-		if slices.ContainsFunc(groupPVCs, func(pvc *corev1.PersistentVolumeClaim) bool {
-			return hasPendingExpansion(pvc, *size)
-		}) {
+		if len(getPendingExpansions(groupPVCs, *size, runningInstances)) > 0 {
 			plan.terminations = append(plan.terminations, state.terminations...)
 			continue
 		}
 
-		autoGrow := volume.configuration.AutoGrow
 		if state.usedPercent < float64(autoGrow.GetThreshold()) {
 			continue
 		}

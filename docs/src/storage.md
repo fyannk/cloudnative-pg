@@ -415,7 +415,9 @@ refused, by a quota or by its `StorageClass`, still requests its old size and
 holds the next step back, so the other PVCs are not grown up to `maxSize` while
 it stays behind. A PVC not bound to a volume yet, such as the PVC of a replica
 being created whose Pod cannot be scheduled, holds nothing back: it is grown
-once bound, as the size of a PVC cannot change before.
+once bound, as the size of a PVC cannot change before. Neither does the PVC of
+an instance whose Pod does not run, its node being lost for example: its
+filesystem is resized only once a Pod mounts it.
 
 The size in the `Cluster` is never changed: the PVCs are the record of the
 growth. A manifest kept in Git therefore stays in sync, and a `Cluster`
