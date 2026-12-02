@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"time"
 
 	volumesnapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
@@ -285,4 +286,25 @@ var _ = Describe("the startup probe of the optional APIs", func() {
 			Entry("disabled by its setting", nil, false, false, false),
 		)
 	}
+
+	// An API server that never answers a probe must stop the start of the
+	// operator, which then restarts, rather than hang it
+	It("stops the start when a probe does not answer in time", func(ctx SpecContext) {
+		previous := optionalAPIProbeTimeout
+		optionalAPIProbeTimeout = 50 * time.Millisecond
+		DeferCleanup(func() { optionalAPIProbeTimeout = previous })
+
+		cli := fake.NewClientBuilder().WithScheme(schemeBuilder.BuildWithAllKnownScheme()).
+			WithInterceptorFuncs(interceptor.Funcs{
+				List: func(ctx context.Context, _ client.WithWatch, _ client.ObjectList, _ ...client.ListOption) error {
+					<-ctx.Done()
+					return ctx.Err()
+				},
+			}).Build()
+		conf := configuration.NewConfiguration()
+
+		start := time.Now()
+		Expect(probeOptionalAPIs(ctx, cli, conf)).To(MatchError(context.DeadlineExceeded))
+		Expect(time.Since(start)).To(BeNumerically("<", 5*time.Second))
+	})
 })
