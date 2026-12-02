@@ -27,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/metadatarules"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/servicespec"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
@@ -220,7 +221,7 @@ func BuildManagedServices(cluster apiv1.Cluster) ([]corev1.Service, error) {
 			},
 			Spec: serviceTemplate.Spec,
 		}
-		cluster.SetInheritedDataAndOwnership(&services[i].ObjectMeta)
+		cluster.SetInheritedDataAndOwnershipFor(&services[i].ObjectMeta, metadatarules.Services)
 	}
 
 	return services, nil
