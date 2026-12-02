@@ -174,6 +174,13 @@ With the `cnpg.io/reconcile=true` label, the object is read from the cache
 in every mode, and, labeled `cnpg.io/reload` too, its changes trigger a
 reconciliation in every mode.
 
+With `strict` or `reload`, the client certificates of the `DatabaseRole`s
+are re-issued after a rotation of a client CA you provide within the hour,
+not at once, even when its Secret carries `cnpg.io/reload`: until then,
+clients presenting a certificate signed by the new CA only can be refused.
+Label the CA Secret with `cnpg.io/reconcile=true` to have them re-issued at
+once.
+
 In the operator namespace, Secrets, ConfigMaps and Services are always
 cached in full, because the operator reads objects it did not create there:
 the plugin Services and their TLS Secrets, the pull secret and the default
