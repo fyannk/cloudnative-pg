@@ -669,5 +669,5 @@ func reportAutoGrowStops(
 			Message: "No volume with autoGrow is stopped above its threshold",
 		}
 	}
-	return setReportedCondition(ctx, c, recorder, cluster, existing, condition)
+	return setReportedCondition(ctx, c, recorder, cluster, existing, condition, nil)
 }

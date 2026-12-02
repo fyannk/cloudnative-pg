@@ -119,5 +119,5 @@ func reportPendingFileSystemResize(
 			Message: "No volume waits for a restart of its Pod to be resized",
 		}
 	}
-	return setReportedCondition(ctx, c, recorder, cluster, existing, condition)
+	return setReportedCondition(ctx, c, recorder, cluster, existing, condition, nil)
 }

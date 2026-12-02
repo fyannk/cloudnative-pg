@@ -163,6 +163,37 @@ var _ = Describe("Refused volume expansion", func() {
 		Expect(recorder.Events).ToNot(Receive())
 	})
 
+	// A quota answer carries the storage used in the namespace, which changes
+	// between two attempts: the condition keeps the last answer, while a new
+	// Event is recorded only when the refused PVCs or their sizes change
+	It("records one Event per refusal, not per answer of the quota", func() {
+		pvcs := func() []corev1.PersistentVolumeClaim {
+			var list corev1.PersistentVolumeClaimList
+			Expect(cli.List(ctx, &list)).To(Succeed())
+			return list.Items
+		}
+		quotaAnswer := func(used string) error {
+			return forbiddenPVC(pvc.Name, "exceeded quota: storage-cap, requested: requests.storage=1Gi, "+
+				"used: "+used+", limited: 1Gi")
+		}
+
+		refusal = quotaAnswer("1Gi")
+		_, err := Reconcile(ctx, cli, recorder, cluster, nil, pvcs(), postgres.PostgresqlStatusList{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(recorder.Events).To(Receive(HavePrefix("Warning QuotaExceeded ")))
+
+		refusal = quotaAnswer("900Mi")
+		_, err = Reconcile(ctx, cli, recorder, cluster, nil, pvcs(), postgres.PostgresqlStatusList{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(condition().Message).To(ContainSubstring("used: 900Mi"))
+		Expect(recorder.Events).ToNot(Receive())
+
+		cluster.Spec.StorageConfiguration.Size = "3Gi"
+		_, err = Reconcile(ctx, cli, recorder, cluster, nil, pvcs(), postgres.PostgresqlStatusList{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(recorder.Events).To(Receive(And(HavePrefix("Warning QuotaExceeded "), ContainSubstring("to 3Gi"))))
+	})
+
 	// Before this change the first refused PVC ended the loop: the next PVCs
 	// and the other reconciliation units were never attempted
 	It("attempts every PVC and every reconciliation unit", func() {

@@ -113,6 +113,21 @@ func remedy(reason apiv1.ConditionReason) string {
 	}
 }
 
+// refusalAnswerSeparator starts the answer of the API server in the message
+// of the VolumeExpansionRefused condition
+const refusalAnswerSeparator = ". Answer for "
+
+// sameRefusals tells whether two messages of the VolumeExpansionRefused
+// condition report the same refused PVCs, sizes and StorageClasses. The
+// answer of the API server is left out: a quota answer carries the storage
+// used in the namespace, which changes at each refusal, and would record a
+// new Event each time.
+func sameRefusals(a, b string) bool {
+	factsA, _, _ := strings.Cut(a, refusalAnswerSeparator)
+	factsB, _, _ := strings.Cut(b, refusalAnswerSeparator)
+	return factsA == factsB
+}
+
 // volumeExpansionRefusedCondition builds the condition reporting the
 // refusals, sorted by PVC name: the reason and the answer quoted are the ones
 // of the first refused PVC
@@ -141,7 +156,7 @@ func volumeExpansionRefusedCondition(refusals []*volumeExpansionRefusal) metav1.
 
 	first := refusals[0]
 	reason := first.reason()
-	fmt.Fprintf(&message, ". Answer for %s: %s. %s.", first.pvcName, first.err.Error(), remedy(reason))
+	fmt.Fprintf(&message, "%s%s: %s. %s.", refusalAnswerSeparator, first.pvcName, first.err.Error(), remedy(reason))
 
 	return metav1.Condition{
 		Type:    string(apiv1.ConditionVolumeExpansionRefused),
@@ -177,12 +192,13 @@ func reportVolumeExpansion(
 			Message: "Every PVC accepts the size requested by the cluster",
 		}
 	}
-	return setReportedCondition(ctx, c, recorder, cluster, existing, condition)
+	return setReportedCondition(ctx, c, recorder, cluster, existing, condition, sameRefusals)
 }
 
 // setReportedCondition stores a condition reporting a problem of the cluster,
 // and records an Event when it changes: a Warning one while the problem
-// lasts, a Normal one once it is over
+// lasts, a Normal one once it is over. The messages are compared with
+// sameMessage when given, otherwise they must be equal.
 func setReportedCondition(
 	ctx context.Context,
 	c client.Client,
@@ -190,13 +206,17 @@ func setReportedCondition(
 	cluster *apiv1.Cluster,
 	existing *metav1.Condition,
 	condition metav1.Condition,
+	sameMessage func(a, b string) bool,
 ) error {
 	condition.ObservedGeneration = cluster.Generation
 
+	if sameMessage == nil {
+		sameMessage = func(a, b string) bool { return a == b }
+	}
 	changed := existing == nil ||
 		existing.Status != condition.Status ||
 		existing.Reason != condition.Reason ||
-		existing.Message != condition.Message
+		!sameMessage(existing.Message, condition.Message)
 
 	if err := resourcestatus.PatchConditionsWithOptimisticLock(ctx, c, cluster, condition); err != nil {
 		return err
