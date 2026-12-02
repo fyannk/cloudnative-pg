@@ -1870,4 +1870,53 @@ var _ = Describe("ensureNoFailoverOnFullDisk", func() {
 		Entry("with autoGrow", &apiv1.AutoGrowConfiguration{MaxSize: "10G"}, true),
 		Entry("without autoGrow, as upstream", nil, false),
 	)
+
+	// A failed resize while the Job runs is reported, and the Job is still
+	// polled every 5 seconds: an error would put the Cluster under the
+	// growing error backoff instead
+	It("reports a failed resize while an instance Job is running, keeping the poll", func(ctx SpecContext) {
+		cluster := &apiv1.Cluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "cluster-example", Namespace: "default"},
+			Spec: apiv1.ClusterSpec{StorageConfiguration: apiv1.StorageConfiguration{
+				Size: "2G", AutoGrow: &apiv1.AutoGrowConfiguration{MaxSize: "10G"},
+			}},
+		}
+		pvc := corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "cluster-example-1", Namespace: "default",
+				Labels: map[string]string{utils.PvcRoleLabelName: string(utils.PVCRolePgData)},
+			},
+			Spec: corev1.PersistentVolumeClaimSpec{Resources: corev1.VolumeResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1G")},
+			}},
+			Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound},
+		}
+		recorder := record.NewFakeRecorder(10)
+		r := &ClusterReconciler{
+			Recorder: recorder,
+			Client: fake.NewClientBuilder().WithScheme(schemeBuilder.BuildWithAllKnownScheme()).
+				WithObjects(cluster, &pvc).WithStatusSubresource(cluster).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Patch: func(ctx context.Context, c client.WithWatch, obj client.Object,
+						patch client.Patch, opts ...client.PatchOption,
+					) error {
+						if _, ok := obj.(*corev1.PersistentVolumeClaim); ok {
+							return apierrs.NewInvalid(schema.GroupKind{Kind: "PersistentVolumeClaim"}, obj.GetName(), nil)
+						}
+						return c.Patch(ctx, obj, patch, opts...)
+					},
+				}).Build(),
+		}
+
+		res, err := r.reconcileResources(ctx, cluster, &managedResources{
+			pvcs: corev1.PersistentVolumeClaimList{Items: []corev1.PersistentVolumeClaim{pvc}},
+			jobs: batchv1.JobList{Items: []batchv1.Job{{
+				ObjectMeta: metav1.ObjectMeta{Name: "cluster-example-2-join", Namespace: "default"},
+				Status:     batchv1.JobStatus{Active: 1},
+			}}},
+		}, postgres.PostgresqlStatusList{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res.RequeueAfter).To(Equal(5 * time.Second))
+		Expect(recorder.Events).To(Receive(ContainSubstring("ReconciliationFailed")))
+	})
 })
