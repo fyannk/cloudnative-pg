@@ -33,6 +33,7 @@ import (
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	schemeBuilder "github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/certs"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -131,6 +132,29 @@ var _ = Describe("databaserole_pki", func() {
 				Expect(role.Status.ClientCertificate).NotTo(BeNil())
 				Expect(role.Status.ClientCertificate.Expiration).To(Equal(firstExpiration))
 				Expect(certSecret.Data[certs.TLSCertKey]).To(Equal(firstCertBytes))
+			},
+		)
+
+		// A filtered cache holds only the labeled objects: a cert Secret
+		// issued by an older operator must get the label when its role is
+		// reconciled, as the migration to a filtered mode relies on it
+		It("labels a still valid cert Secret issued without the cache label, keeping the cert",
+			func(ctx SpecContext) {
+				_, _ = generateFakeCASecret(r.Client, cluster.GetClientCASecretName(), namespace, "test.example.com")
+				role := newRole("carol", true)
+				Expect(r.reconcileClientCertificate(ctx, role)).To(Succeed())
+
+				var certSecret corev1.Secret
+				Expect(r.Get(ctx, certSecretKey(role), &certSecret)).To(Succeed())
+				delete(certSecret.Labels, utils.ReconcileLabelName)
+				Expect(r.Update(ctx, &certSecret)).To(Succeed())
+				certBytes := certSecret.Data[certs.TLSCertKey]
+
+				Expect(r.reconcileClientCertificate(ctx, role)).To(Succeed())
+
+				Expect(r.Get(ctx, certSecretKey(role), &certSecret)).To(Succeed())
+				Expect(certSecret.Labels).To(HaveKeyWithValue(utils.ReconcileLabelName, "true"))
+				Expect(certSecret.Data[certs.TLSCertKey]).To(Equal(certBytes))
 			},
 		)
 

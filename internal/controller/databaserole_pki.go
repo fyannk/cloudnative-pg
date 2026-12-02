@@ -173,6 +173,10 @@ func (r *DatabaseRoleReconciler) ensureOwnedCertSecretUpToDate(
 	}
 
 	origSecret := certSecret.DeepCopy()
+	// a Secret issued by an older operator lacks the label of the filtered
+	// cache: the role adds it, as the other reconcilers do on their objects
+	utils.LabelReconciled(&certSecret.ObjectMeta)
+	labelMissing := origSecret.Labels[utils.ReconcileLabelName] != "true"
 
 	// Detect a CA rotation explicitly: RenewLeafCertificate only re-signs on
 	// expiry or altDNSName changes. A parse or renewal error means the cert is
@@ -189,7 +193,7 @@ func (r *DatabaseRoleReconciler) ensureOwnedCertSecretUpToDate(
 
 	if signedByCurrentCA {
 		renewed, err := certs.RenewLeafCertificate(caSecret, certSecret, nil)
-		if err == nil && !renewed {
+		if err == nil && !renewed && !labelMissing {
 			return true, nil
 		}
 		if err != nil {
