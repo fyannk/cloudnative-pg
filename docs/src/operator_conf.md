@@ -701,6 +701,9 @@ not cordoned or tainted, or that the bridge has not echoed the state yet: the
 operator cannot tell the two apart, and behaves as with `none` until the keys
 arrive.
 
+Unlike a drain, an eviction request leaves the node of the primary usable:
+the operator does not wait for the replicas on that node to leave it, and
+chooses one of them when no replica on another node qualifies.
 The new primary of such a switchover is never an instance on a draining node,
 nor one carrying an eviction request not older than
 `NODE_STATUS_EVICTION_MAX_AGE`: a replica being evicted itself would have to
