@@ -581,6 +581,11 @@ them:
 The backups are objects of the `ScheduledBackup` creating them, and the volume
 snapshots objects of their `Backup`.
 
+The copies of the default monitoring queries, a ConfigMap and a Secret shared
+by the clusters of a namespace, and the client certificate Secrets of the
+`DatabaseRole`s are objects of the `Cluster` for these settings: they get the
+rules naming `Cluster` or no resource, but none of the metadata of a cluster.
+
 When several rules give the same key to an object, the most specific target
 wins, whatever the order of the rules: a kind of pod over `allPods`, `allPods`
 or any other kind over `all`. Two rules giving the same key two values on the

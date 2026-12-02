@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/configuration"
 	schemeBuilder "github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/certs"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
@@ -157,6 +158,22 @@ var _ = Describe("databaserole_pki", func() {
 				Expect(certSecret.Data[certs.TLSCertKey]).To(Equal(certBytes))
 			},
 		)
+
+		It("puts the default and mandatory metadata of the operator on the cert Secret", func(ctx SpecContext) {
+			previous := *configuration.Current
+			DeferCleanup(func() { *configuration.Current = previous })
+			configuration.Current.MandatoryMetadata = `[{"targets": ["secrets"], "labels": {"cost-centre": "dbaas"}}]`
+			Expect(configuration.Current.ParseDefaultAndMandatoryMetadata()).To(Succeed())
+
+			_, _ = generateFakeCASecret(r.Client, cluster.GetClientCASecretName(), namespace, "test.example.com")
+			role := newRole("dave", true)
+			Expect(r.reconcileClientCertificate(ctx, role)).To(Succeed())
+
+			var certSecret corev1.Secret
+			Expect(r.Get(ctx, certSecretKey(role), &certSecret)).To(Succeed())
+			Expect(certSecret.Labels).To(HaveKeyWithValue("cost-centre", "dbaas"))
+			Expect(certSecret.Labels).To(HaveKeyWithValue(utils.ReconcileLabelName, "true"))
+		})
 
 		It("re-issues the cert when the cluster's client CA is rotated", func(ctx SpecContext) {
 			_, _ = generateFakeCASecret(r.Client, cluster.GetClientCASecretName(), namespace, "test.example.com")

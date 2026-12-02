@@ -34,7 +34,7 @@ import (
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/certs"
-	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/metadatarules"
 )
 
 // reconcileClientCertificate is the top-level entry point for certificate
@@ -125,7 +125,7 @@ func (r *DatabaseRoleReconciler) issueClientCertificate(
 		if err := ctrl.SetControllerReference(role, newSecret, r.Scheme); err != nil {
 			return fmt.Errorf("while setting owner reference on cert secret %q: %w", secretKey.Name, err)
 		}
-		utils.LabelReconciled(&newSecret.ObjectMeta)
+		setOperatorMetadata(&newSecret.ObjectMeta, metadatarules.Secrets)
 		if err := r.Create(ctx, newSecret); err != nil {
 			return fmt.Errorf("while creating cert secret %q: %w", secretKey.Name, err)
 		}
@@ -174,9 +174,9 @@ func (r *DatabaseRoleReconciler) ensureOwnedCertSecretUpToDate(
 
 	origSecret := certSecret.DeepCopy()
 	// a Secret issued by an older operator lacks the label of the filtered
-	// cache: the role adds it, as the other reconcilers do on their objects
-	utils.LabelReconciled(&certSecret.ObjectMeta)
-	labelMissing := origSecret.Labels[utils.ReconcileLabelName] != "true"
+	// cache: the role adds it, as the other reconcilers do on their objects,
+	// with the default and mandatory metadata of the operator
+	metadataChanged := setOperatorMetadata(&certSecret.ObjectMeta, metadatarules.Secrets)
 
 	// Detect a CA rotation explicitly: RenewLeafCertificate only re-signs on
 	// expiry or altDNSName changes. A parse or renewal error means the cert is
@@ -193,7 +193,7 @@ func (r *DatabaseRoleReconciler) ensureOwnedCertSecretUpToDate(
 
 	if signedByCurrentCA {
 		renewed, err := certs.RenewLeafCertificate(caSecret, certSecret, nil)
-		if err == nil && !renewed && !labelMissing {
+		if err == nil && !renewed && !metadataChanged {
 			return true, nil
 		}
 		if err != nil {
