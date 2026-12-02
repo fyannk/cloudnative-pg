@@ -34,6 +34,7 @@ import (
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/certs"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 )
 
 // reconcileClientCertificate issues, renews or deletes the role's client
@@ -114,6 +115,7 @@ func (r *DatabaseRoleReconciler) issueClientCertificate(
 		if err := ctrl.SetControllerReference(role, newSecret, r.Scheme); err != nil {
 			return fmt.Errorf("while setting owner reference on cert secret %q: %w", secretKey.Name, err)
 		}
+		utils.LabelReconciled(&newSecret.ObjectMeta)
 		if err := r.Create(ctx, newSecret); err != nil {
 			return fmt.Errorf("while creating cert secret %q: %w", secretKey.Name, err)
 		}
@@ -179,6 +181,11 @@ func (r *DatabaseRoleReconciler) ensureOwnedCertSecretUpToDate(
 	}
 
 	if reason == "" {
+		// a Secret issued by an older operator lacks the label of the filtered
+		// cache: the role adds it, as the other reconcilers do on their objects
+		if err := ensureReconcileLabel(ctx, r.Client, certSecret); err != nil {
+			return true, fmt.Errorf("while labelling cert secret %q: %w", secretKey.Name, err)
+		}
 		return true, nil
 	}
 	return true, r.reissueClientCert(ctx, role, caSecret, certSecret, secretKey, reason)
@@ -196,6 +203,7 @@ func (r *DatabaseRoleReconciler) reissueClientCert(
 	log.FromContext(ctx).Info("re-issuing client certificate", "secret", secretKey.Name, "reason", reason)
 
 	origSecret := certSecret.DeepCopy()
+	utils.LabelReconciled(&certSecret.ObjectMeta)
 	newSecret, err := generateCertificateFromCA(generateCertificateFromCAParamsOpts{
 		caSecret:   caSecret,
 		commonName: role.Spec.Name,

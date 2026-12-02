@@ -187,7 +187,7 @@ func (r *ClusterReconciler) ensureCASecret(ctx context.Context, cluster *apiv1.C
 			return nil, err
 		}
 
-		return &secret, nil
+		return &secret, r.ensureSecretReconcileLabel(ctx, cluster, &secret)
 	} else if !apierrors.IsNotFound(err) {
 		return nil, err
 	}
@@ -199,6 +199,7 @@ func (r *ClusterReconciler) ensureCASecret(ctx context.Context, cluster *apiv1.C
 
 	derivedCaSecret := caPair.GenerateCASecret(cluster.Namespace, secretName)
 	utils.SetAsOwnedBy(&derivedCaSecret.ObjectMeta, cluster.ObjectMeta, cluster.TypeMeta)
+	utils.LabelReconciled(&derivedCaSecret.ObjectMeta)
 	err = r.Create(ctx, derivedCaSecret)
 
 	return derivedCaSecret, err
@@ -338,7 +339,10 @@ func (r *ClusterReconciler) ensureLeafCertificate(
 	err := r.Get(ctx, secretName, &secret)
 	switch {
 	case err == nil:
-		return r.renewAndUpdateCertificate(ctx, caSecret, &secret, altDNSNames)
+		if err := r.renewAndUpdateCertificate(ctx, caSecret, &secret, altDNSNames); err != nil {
+			return err
+		}
+		return r.ensureSecretReconcileLabel(ctx, cluster, &secret)
 	case apierrors.IsNotFound(err):
 		serverSecret, err := generateCertificateFromCA(
 			generateCertificateFromCAParamsOpts{
@@ -355,6 +359,7 @@ func (r *ClusterReconciler) ensureLeafCertificate(
 		}
 
 		utils.SetAsOwnedBy(&serverSecret.ObjectMeta, cluster.ObjectMeta, cluster.TypeMeta)
+		utils.LabelReconciled(&serverSecret.ObjectMeta)
 		for k, v := range additionalLabels {
 			if serverSecret.Labels == nil {
 				serverSecret.Labels = make(map[string]string)
@@ -376,6 +381,22 @@ type generateCertificateFromCAParamsOpts struct {
 	altDNSNames []string
 	secretName  client.ObjectKey
 	duration    time.Duration
+}
+
+// ensureSecretReconcileLabel adds the label of the filtered cache to a
+// Secret the Cluster owns, created only once and possibly by an operator
+// that did not set the label. The Secrets the Cluster does not own, such as
+// those referenced in spec.certificates, are left alone
+func (r *ClusterReconciler) ensureSecretReconcileLabel(
+	ctx context.Context,
+	cluster *apiv1.Cluster,
+	secret *corev1.Secret,
+) error {
+	if owner, owned := IsOwnedByCluster(secret); !owned || owner != cluster.Name {
+		return nil
+	}
+
+	return ensureReconcileLabel(ctx, r.Client, secret)
 }
 
 // generateCertificateFromCA create a certificate secret using the provided CA

@@ -82,6 +82,9 @@ func (r *ClusterReconciler) reconcilePrimaryLease(ctx context.Context, cluster *
 	// to it; if it is controlled by anything else we refuse to take over.
 	switch classifyLeaseAdoption(existing, cluster) {
 	case adoptAlreadyOurs:
+		// Never written to, not even to add the reconcile label to a Lease
+		// created without it: the primary renews it, and a failure here
+		// would end the reconciliation before the failover
 		return nil
 	case adoptRefuseForeign:
 		owner := metav1.GetControllerOf(existing)
