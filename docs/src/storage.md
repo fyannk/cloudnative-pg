@@ -377,6 +377,24 @@ $ kubectl delete pvc/cluster-example-3 pod/cluster-example-3
     `.spec.walStorage` section.
 :::
 
+:::note
+    A volume is resized when the `resizeInUseVolumes` of its own section
+    allows it (`.spec.walStorage` for the WAL volumes, the `storage` of each
+    tablespace for its volumes) and the one of `.spec.storage` allows it too:
+    `resizeInUseVolumes: false` in `.spec.storage` prevents the resize of
+    every volume.
+    As upstream, a change of `volumeAttributesClassName` is applied only when
+    `.spec.storage.pvcTemplate` is set, whatever the `resizeInUseVolumes` flags say.
+    The operator then applies to each volume the class in the `pvcTemplate` of
+    its own section.
+:::
+
+:::note
+    In upstream releases, only the flag of `.spec.storage` counts, for every
+    volume, and the flags of `.spec.walStorage` and of the tablespaces are
+    ignored. Here they can also prevent the resize of their own volumes.
+:::
+
 For example, if a PVC dedicated to WAL storage is present:
 
 ```
