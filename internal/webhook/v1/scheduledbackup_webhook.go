@@ -97,6 +97,13 @@ func (v *ScheduledBackupCustomValidator) ValidateCreate(
 		"name", scheduledBackup.GetName(), "namespace", scheduledBackup.GetNamespace())
 
 	warnings, allErrs := v.validate(scheduledBackup, !v.ExistingObjects)
+	if v.ExistingObjects {
+		// A stored ScheduledBackup, validated by the admission guard: unchanged
+		var methodWarnings admission.Warnings
+		allErrs, methodWarnings = volumeSnapshotMethodOnUpdate(
+			allErrs, scheduledBackup.Spec.Method, scheduledBackup.Spec.Method)
+		warnings = append(warnings, methodWarnings...)
+	}
 	if len(allErrs) == 0 {
 		return warnings, nil
 	}

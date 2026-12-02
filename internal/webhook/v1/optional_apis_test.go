@@ -418,6 +418,23 @@ var _ = Describe("Objects asking for an unavailable optional API", func() {
 			Expect(warnings).To(ContainElement(HavePrefix("spec.method: the VolumeSnapshot API is not available")))
 		})
 
+		// the admission guard validates the stored ScheduledBackup at every
+		// reconciliation: an object admitted before the API was disabled must
+		// not get the error in its status
+		It("is only warned about when stored, through the admission guard validator", func(ctx SpecContext) {
+			utils.SetVolumeSnapshot(false)
+			warnings, err := (&ScheduledBackupCustomValidator{ExistingObjects: true}).ValidateCreate(ctx,
+				snapshotSchedule(apiv1.BackupMethodVolumeSnapshot))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(warnings).To(ContainElement(HavePrefix("spec.method: the VolumeSnapshot API is not available")))
+
+			schedule := snapshotSchedule(apiv1.BackupMethodVolumeSnapshot)
+			schedule.Spec.Schedule = "not a schedule"
+			_, err = (&ScheduledBackupCustomValidator{ExistingObjects: true}).ValidateCreate(ctx, schedule)
+			Expect(err).To(MatchError(ContainSubstring("spec.schedule")))
+			Expect(err).NotTo(MatchError(ContainSubstring("not available to this operator")))
+		})
+
 		It("is refused when an update switches to the volumeSnapshot method", func(ctx SpecContext) {
 			utils.SetVolumeSnapshot(false)
 			_, err := (&ScheduledBackupCustomValidator{}).ValidateUpdate(ctx,
