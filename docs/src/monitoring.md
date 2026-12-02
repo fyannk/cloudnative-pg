@@ -1030,7 +1030,8 @@ via HTTP on port 8080, named `metrics`.
 
 The operator exposes the default `kubebuilder` metrics (see the
 [kubebuilder documentation](https://book.kubebuilder.io/reference/metrics.html)
-for more details), and two families of its own:
+for more details), and families of its own, described below. Two of them
+count what the operator manages and give its build:
 
 - `cnpg_operator_managed_objects{kind, namespace, cluster}`: the number of
   objects of each CloudNativePG kind the operator manages, per namespace and,
