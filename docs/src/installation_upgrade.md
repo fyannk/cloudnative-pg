@@ -14,12 +14,12 @@ title: Installation and upgrades
 The operator can be installed like any other resource in Kubernetes,
 through a YAML manifest applied via `kubectl`.
 
-You can install the [operator manifest](https://github.com/fyannk/cloudnative-pg/releases/download/v1.30.2-4/cnpg-1.30.2-4.yaml)
+You can install the [operator manifest](https://github.com/fyannk/cloudnative-pg/releases/download/v1.30.2-5/cnpg-1.30.2-5.yaml)
 of this [unofficial fork build](#unofficial-fork-builds) as follows:
 
 ```sh
 kubectl apply --server-side -f \
-  https://github.com/fyannk/cloudnative-pg/releases/download/v1.30.2-4/cnpg-1.30.2-4.yaml
+  https://github.com/fyannk/cloudnative-pg/releases/download/v1.30.2-5/cnpg-1.30.2-5.yaml
 ```
 
 You can verify that with:
