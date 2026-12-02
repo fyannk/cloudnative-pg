@@ -615,7 +615,12 @@ func (r *ClusterReconciler) reconcile(ctx context.Context, cluster *apiv1.Cluste
 
 	// Run plugin post-reconcile hooks, sync per-plugin statuses, and
 	// register PhaseHealthy as the LAST status mutation. See #8582.
-	return r.finalizeReconciliation(ctx, cnpgiClient.GetPluginClientFromContext(ctx), cluster)
+	final, err := r.finalizeReconciliation(ctx, cnpgiClient.GetPluginClientFromContext(ctx), cluster)
+	if err != nil || !final.IsZero() {
+		return final, err
+	}
+
+	return ctrl.Result{RequeueAfter: storageRequeueInterval(cluster)}, nil
 }
 
 // evaluatePodReadinessGuards short-circuits the reconciliation loop with a
@@ -1050,6 +1055,7 @@ func (r *ClusterReconciler) reconcileResources(
 	if res, err := persistentvolumeclaim.Reconcile(
 		ctx,
 		r.Client,
+		r.Recorder,
 		cluster,
 		resources.instances.Items,
 		resources.pvcs.Items,
@@ -1861,4 +1867,14 @@ func (r *ClusterReconciler) mapNodeToClusters() handler.MapFunc {
 		}
 		return requests
 	}
+}
+
+// storageRequeueInterval is the interval of the next reconciliation of a
+// Cluster whose storage is to be checked again although nothing the operator
+// watches changes: a refused expansion to retry. Zero when none applies.
+func storageRequeueInterval(cluster *apiv1.Cluster) time.Duration {
+	if persistentvolumeclaim.IsVolumeExpansionRefused(cluster) {
+		return persistentvolumeclaim.VolumeExpansionRetryInterval
+	}
+	return 0
 }
