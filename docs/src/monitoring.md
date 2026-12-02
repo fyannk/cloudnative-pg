@@ -1049,8 +1049,9 @@ for more details), and two families of its own:
 - `cnpg_operator_build_info{version, commit, date}`: always `1`, with the
   build of the running operator in its labels.
 
-Both are computed when scraped, from the operator's cache: with several
-replicas, each one reports its own view. The counting is bounded to five
+Both are computed when scraped. `cnpg_operator_managed_objects` is counted
+from the operator's cache, by the elected replica only: with several
+replicas, the others do not report it. The counting is bounded to five
 seconds per scrape: a kind not listed in time is left out of that scrape and
 logged, rather than holding the whole metrics endpoint.
 
@@ -1070,7 +1071,7 @@ Both are computed when scraped, from the cache, without copying the objects.
 Only the elected replica of the operator reports them: listing a kind from
 the cache of another replica would start a watch on it.
 
-A third family reports the effective configuration of the operator:
+Another family reports the effective configuration of the operator:
 
 - `cnpg_operator_config_info{name, value}`: always `1`, one series per
   setting listed in ["Operator configuration"](operator_conf.md), named as
@@ -1085,7 +1086,7 @@ cnpg_operator_config_info{name="WATCH_NAMESPACE",value="tenant-a,tenant-b"} 1
 cnpg_operator_config_info{name="PULL_SECRET_NAME",value="<redacted>"} 1
 ```
 
-A fourth family tells whether the operator runs without node state (see
+One more family tells whether the operator runs without node state (see
 ["Running without node state"](operator_conf.md#running-without-node-state)):
 
 - `cnpg_operator_node_status_unavailable{policy}`: `1` when
