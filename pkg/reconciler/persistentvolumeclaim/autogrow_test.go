@@ -85,7 +85,10 @@ func autoGrowPVC(
 // reporting is the status of an instance reporting the usage of its volumes
 func reporting(serial string, usages ...postgres.VolumeUsage) postgres.PostgresqlStatus {
 	return postgres.PostgresqlStatus{
-		Pod:          &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: autoGrowCluster + "-" + serial}},
+		Pod: &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: autoGrowCluster + "-" + serial},
+			Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+		},
 		VolumeUsages: usages,
 	}
 }
@@ -358,7 +361,8 @@ var _ = Describe("autoGrow plan", func() {
 		pvcs := dataPVCs("12Gi")
 		pvcs[1].Status.Capacity[corev1.ResourceStorage] = quantity("10Gi")
 
-		plan, err := planAutoGrow(cluster, pvcs, instancesReporting(reporting("1", used("pgdata", 12, 95))))
+		plan, err := planAutoGrow(cluster, pvcs, instancesReporting(
+			reporting("1", used("pgdata", 12, 95)), reporting("2")))
 		Expect(err).ToNot(HaveOccurred())
 		Expect(sizesOf(plan)[pgData]).To(Equal("12Gi"))
 		Expect(plan.steps).To(BeEmpty())
@@ -390,6 +394,34 @@ var _ = Describe("autoGrow plan", func() {
 		Expect(sizesOf(plan)).To(Equal(map[pvcGroup]string{pgData: "12Gi"}))
 		Expect(plan.steps).To(BeEmpty())
 		Expect(plan.stops).To(BeEmpty())
+	})
+
+	// The filesystem of a volume grows once a Pod mounts it: a replica whose
+	// Pod cannot be scheduled, its PVC still bound, must not stop the growth
+	// of the volume on the other instances, while a running instance whose
+	// filesystem is not resized yet still holds the next step back
+	It("is not held back by the PVC of an instance whose Pod does not run", func() {
+		pvcs := dataPVCs("12Gi")
+		pvcs[1].Status.Phase = corev1.ClaimBound
+		pvcs[1].Status.Capacity[corev1.ResourceStorage] = quantity("10Gi")
+		pvcs[1].Status.Conditions = []corev1.PersistentVolumeClaimCondition{{
+			Type: corev1.PersistentVolumeClaimFileSystemResizePending, Status: corev1.ConditionTrue,
+		}}
+		unschedulable := reporting("2")
+		unschedulable.Pod.Status.Phase = corev1.PodPending
+		unschedulable.Error = context.DeadlineExceeded
+
+		plan, err := planAutoGrow(cluster, pvcs, instancesReporting(
+			reporting("1", used("pgdata", 12, 95)), unschedulable))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(plan.steps).To(HaveLen(1))
+		Expect(plan.steps[0].from.String()).To(Equal("12Gi"))
+
+		// the same PVC, once its Pod runs again, holds the next step back
+		plan, err = planAutoGrow(cluster, pvcs, instancesReporting(
+			reporting("1", used("pgdata", 12, 95)), reporting("2")))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(plan.steps).To(BeEmpty())
 	})
 
 	It("ignores a filesystem that is not the one of the PVC", func() {
