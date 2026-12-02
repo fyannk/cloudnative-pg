@@ -55,7 +55,7 @@ changes without any new setting.
 | A `Pooler` whose Deployment cannot run its Pods (quota, rollout past its deadline) gets the message of the Deployment as its phase reason. The phase is the upstream one | |
 | A `Cluster` whose major upgrade Job failed gets the failure, and how to roll back, as its phase reason. The phase is the upstream one | |
 | `kubectl cnpg status` shows, for an instance that does not answer, why its Pod does not run | |
-| A `ScheduledBackup` with a five-field schedule gets a `ScheduleFieldCount` Warning event; schedule descriptors such as `@daily` do not raise the admission warning anymore | [Cron schedule](backup.md#cron-schedule) |
+| A `ScheduledBackup` with a five-field schedule gets a `ScheduleFieldCount` Warning event | [Cron schedule](backup.md#cron-schedule) |
 | New events, see [Events](#events) | |
 | New metrics: `cnpg_pgbouncer_up`, `cnpg_disk_*`, `cnpg_operator_*`. The settings of the operator are published by `cnpg_operator_config_info`, the ones read from the operator Secret being redacted. A metric of a custom query named as a `cnpg_disk_*` one is skipped, with a warning in the log of the instance | [Monitoring](monitoring.md) |
 | `kubectl cnpg report operator` finds the operator by its Deployment, and only includes its own webhook configurations | [Plugin](kubectl-plugin.md) |

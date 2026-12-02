@@ -165,10 +165,10 @@ spec:
 				Expect(next).To(BeTemporally("<", time.Now().Add(32*24*time.Hour)))
 			})
 
-			By("saying nothing about a schedule descriptor", func() {
+			By("warning about a schedule descriptor too, as upstream does", func() {
 				stderr, err := kubectlCreate("descriptor", "@yearly")
 				Expect(err).ToNot(HaveOccurred())
-				Expect(stderr).ToNot(ContainSubstring(fieldCountWarning))
+				Expect(stderr).To(ContainSubstring(fieldCountWarning))
 			})
 		})
 
