@@ -26,6 +26,7 @@ import (
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrs "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -33,6 +34,7 @@ import (
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/cloudnative-pg/cloudnative-pg/internal/configuration"
+	"github.com/cloudnative-pg/cloudnative-pg/pkg/metadatarules"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/servicespec"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs/pgbouncer"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
@@ -194,6 +196,20 @@ func (r *PoolerReconciler) updateRBAC(
 	pooler *apiv1.Pooler,
 	resources *poolerManagedResources,
 ) error {
+	if err := r.updateRole(ctx, pooler, resources); err != nil {
+		return err
+	}
+	return r.updateRoleBinding(ctx, pooler, resources)
+}
+
+// updateRole creates the Role of the Pooler, or brings the existing one to
+// its rules and to the metadata rules, which reach it as they reach the
+// ServiceAccount: a rule added or changed after its creation
+func (r *PoolerReconciler) updateRole(
+	ctx context.Context,
+	pooler *apiv1.Pooler,
+	resources *poolerManagedResources,
+) error {
 	contextLog := log.FromContext(ctx)
 
 	role := pgbouncer.Role(pooler)
@@ -203,18 +219,31 @@ func (r *PoolerReconciler) updateRBAC(
 		}
 
 		contextLog.Info("Creating role")
-		err := r.Create(ctx, role)
-		if err != nil && !apierrs.IsAlreadyExists(err) {
+		if err := r.Create(ctx, role); err != nil && !apierrs.IsAlreadyExists(err) {
 			return err
 		}
 		resources.Role = role
-	} else if !reflect.DeepEqual(role.Rules, resources.Role.Rules) {
-		contextLog.Info("Updating role")
-		resources.Role.Rules = role.Rules
-		if err := r.Update(ctx, resources.Role); err != nil {
-			return err
-		}
+		return nil
 	}
+
+	origRole := resources.Role.DeepCopy()
+	resources.Role.Rules = role.Rules
+	pooler.ApplyMetadataTo(&resources.Role.ObjectMeta, metadatarules.All)
+	if reflect.DeepEqual(origRole, resources.Role) {
+		return nil
+	}
+	contextLog.Info("Updating role")
+	return r.Update(ctx, resources.Role)
+}
+
+// updateRoleBinding creates the RoleBinding of the Pooler, or brings the
+// existing one to its subjects, its role and the metadata rules
+func (r *PoolerReconciler) updateRoleBinding(
+	ctx context.Context,
+	pooler *apiv1.Pooler,
+	resources *poolerManagedResources,
+) error {
+	contextLog := log.FromContext(ctx)
 
 	roleBinding := pgbouncer.RoleBinding(pooler, pooler.GetServiceAccountName())
 	if resources.RoleBinding == nil {
@@ -227,16 +256,17 @@ func (r *PoolerReconciler) updateRBAC(
 			return err
 		}
 		resources.RoleBinding = &roleBinding
-	} else if !reflect.DeepEqual(roleBinding.Subjects, resources.RoleBinding.Subjects) ||
-		!reflect.DeepEqual(roleBinding.RoleRef, resources.RoleBinding.RoleRef) {
-		resources.RoleBinding.RoleRef = roleBinding.RoleRef
-		resources.RoleBinding.Subjects = roleBinding.Subjects
-		if err := r.Update(ctx, resources.RoleBinding); err != nil {
-			return err
-		}
+		return nil
 	}
 
-	return nil
+	origRoleBinding := resources.RoleBinding.DeepCopy()
+	resources.RoleBinding.RoleRef = roleBinding.RoleRef
+	resources.RoleBinding.Subjects = roleBinding.Subjects
+	pooler.ApplyMetadataTo(&resources.RoleBinding.ObjectMeta, metadatarules.All)
+	if reflect.DeepEqual(origRoleBinding, resources.RoleBinding) {
+		return nil
+	}
+	return r.Update(ctx, resources.RoleBinding)
 }
 
 // updateServiceAccount update or create the pgbouncer ServiceAccount
@@ -244,6 +274,7 @@ func (r *PoolerReconciler) updateRBAC(
 //
 //   - the ServiceAccount exits
 //   - it contains the ImagePullSecret if required
+//   - it has the metadata the rules give to every object of the Pooler
 //
 // Any other property of the ServiceAccount is preserved.
 //
@@ -282,6 +313,7 @@ func (r *PoolerReconciler) updateServiceAccount(
 
 	origServiceAccount := resources.ServiceAccount.DeepCopy()
 	ensureServiceAccountHaveImagePullSecret(resources.ServiceAccount, pullSecretName)
+	pooler.ApplyMetadataTo(&resources.ServiceAccount.ObjectMeta, metadatarules.All)
 	if !reflect.DeepEqual(origServiceAccount, resources.ServiceAccount) {
 		contextLog.Info("Updating service account")
 		if err := r.Patch(ctx, resources.ServiceAccount, client.MergeFrom(origServiceAccount)); err != nil {
@@ -354,6 +386,7 @@ func (r *PoolerReconciler) ensureServiceAccountPullSecret(
 		Data: operatorSecret.Data,
 		Type: operatorSecret.Type,
 	}
+	pooler.ApplyMetadataTo(&secret.ObjectMeta, metadatarules.Secrets)
 
 	if err := ctrl.SetControllerReference(pooler, secret, r.Scheme); err != nil {
 		return "", err
@@ -374,12 +407,13 @@ func (r *PoolerReconciler) ensureServiceAccountPullSecret(
 	if _, isOwned := isOwnedByPoolerKind(&remoteSecret); !isOwned {
 		return pullSecretName, nil
 	}
-	if reflect.DeepEqual(remoteSecret.Data, secret.Data) && reflect.DeepEqual(remoteSecret.Type, secret.Type) {
-		return pullSecretName, nil
-	}
 	patchedSecret := remoteSecret.DeepCopy()
 	patchedSecret.Data = secret.Data
 	patchedSecret.Type = secret.Type
+	pooler.ApplyMetadataTo(&patchedSecret.ObjectMeta, metadatarules.Secrets)
+	if equality.Semantic.DeepEqual(patchedSecret, &remoteSecret) {
+		return pullSecretName, nil
+	}
 
 	contextLog.Info("patching the pull secret")
 	return pullSecretName, r.Patch(ctx, patchedSecret, client.MergeFrom(&remoteSecret))

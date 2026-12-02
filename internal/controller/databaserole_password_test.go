@@ -150,6 +150,51 @@ var _ = Describe("DatabaseRole password generation", func() {
 		Expect(second.ResourceVersion).To(Equal(first.ResourceVersion))
 	})
 
+	It("puts the default and mandatory metadata of the operator on the password Secret", func() {
+		previous := *configuration.Current
+		DeferCleanup(func() { *configuration.Current = previous })
+		configuration.Current.MandatoryMetadata = `[{"targets": ["secrets"], "labels": {"cost-centre": "dbaas"}}]`
+		configuration.Current.DefaultMetadata = `[{"targets": ["all"], "annotations": {"example.com/team": "dba"}}]`
+		Expect(configuration.Current.ParseDefaultAndMandatoryMetadata()).To(Succeed())
+
+		role := newRoleWithPassword(&apiv1.PasswordConfiguration{Mode: apiv1.PasswordModeGenerate})
+		r, cli := buildReconciler(role, newCluster())
+
+		_, err := r.Reconcile(ctx, requestFor(role))
+		Expect(err).NotTo(HaveOccurred())
+		secret := getSecret(cli, "role-dante-password")
+		Expect(secret.Labels).To(HaveKeyWithValue("cost-centre", "dbaas"))
+		// the labels of the operator stay
+		Expect(secret.Labels).To(HaveKeyWithValue(utils.KubernetesAppManagedByLabelName, utils.ManagerName))
+		Expect(secret.Annotations).To(HaveKeyWithValue("example.com/team", "dba"))
+	})
+
+	It("puts a rule added later on the password Secret already generated, keeping its password", func() {
+		role := newRoleWithPassword(&apiv1.PasswordConfiguration{Mode: apiv1.PasswordModeGenerate})
+		r, cli := buildReconciler(role, newCluster())
+
+		_, err := r.Reconcile(ctx, requestFor(role))
+		Expect(err).NotTo(HaveOccurred())
+		first := getSecret(cli, "role-dante-password")
+		Expect(first.Labels).ToNot(HaveKey("cost-centre"))
+
+		previous := *configuration.Current
+		DeferCleanup(func() { *configuration.Current = previous })
+		configuration.Current.MandatoryMetadata = `[{"targets": ["secrets"], "labels": {"cost-centre": "dbaas"}}]`
+		Expect(configuration.Current.ParseDefaultAndMandatoryMetadata()).To(Succeed())
+
+		_, err = r.Reconcile(ctx, requestFor(role))
+		Expect(err).NotTo(HaveOccurred())
+		second := getSecret(cli, "role-dante-password")
+		Expect(second.Labels).To(HaveKeyWithValue("cost-centre", "dbaas"))
+		Expect(second.Data).To(Equal(first.Data))
+
+		// once the Secret carries the metadata, it is not patched again
+		_, err = r.Reconcile(ctx, requestFor(role))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(getSecret(cli, "role-dante-password").ResourceVersion).To(Equal(second.ResourceVersion))
+	})
+
 	It("honors the requested name and criteria", func() {
 		role := newRoleWithPassword(&apiv1.PasswordConfiguration{
 			Mode:   apiv1.PasswordModeGenerate,

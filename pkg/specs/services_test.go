@@ -25,6 +25,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/configuration"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 
@@ -172,6 +173,42 @@ var _ = Describe("BuildManagedServices", func() {
 				Port:       postgres.ServerPort,
 				NodePort:   0,
 			}))
+		})
+
+		// the services target of the metadata rules covers every Service of the
+		// Cluster, the additional ones too, and not the other objects
+		It("should apply the metadata rules of the services", func() {
+			cluster.Spec.MetadataPropagation = []apiv1.MetadataPropagationRule{
+				{Targets: []apiv1.MetadataPropagationTarget{"services"}, Labels: map[string]string{"lb-pool": "databases"}},
+				{Targets: []apiv1.MetadataPropagationTarget{"pgPods"}, Labels: map[string]string{"mesh": "on"}},
+			}
+			services, err := BuildManagedServices(cluster)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(services).To(HaveLen(1))
+			Expect(services[0].ObjectMeta.Labels).To(HaveKeyWithValue("lb-pool", "databases"))
+			Expect(services[0].ObjectMeta.Labels).NotTo(HaveKey("mesh"))
+		})
+
+		// the template of an additional Service belongs to the resource: a
+		// default does not replace its values, a mandatory value does
+		It("should keep the template metadata over the defaults", func() {
+			previous := configuration.Current
+			configuration.Current = configuration.NewConfiguration()
+			DeferCleanup(func() { configuration.Current = previous })
+			configuration.Current.DefaultMetadata = `[{"targets": ["services"], ` +
+				`"labels": {"test-label": "default", "tier": "db"}, ` +
+				`"annotations": {"test-annotation": "default"}}]`
+			configuration.Current.MandatoryMetadata = `[{"targets": ["services"], "labels": {"cost-centre": "dbaas"}}]`
+			Expect(configuration.Current.ParseDefaultAndMandatoryMetadata()).To(Succeed())
+			cluster.Spec.Managed.Services.Additional[0].ServiceTemplate.ObjectMeta.Labels["cost-centre"] = "mine"
+
+			services, err := BuildManagedServices(cluster)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(services).To(HaveLen(1))
+			Expect(services[0].ObjectMeta.Labels).To(HaveKeyWithValue("test-label", "test-value"))
+			Expect(services[0].ObjectMeta.Labels).To(HaveKeyWithValue("tier", "db"))
+			Expect(services[0].ObjectMeta.Labels).To(HaveKeyWithValue("cost-centre", "dbaas"))
+			Expect(services[0].ObjectMeta.Annotations).To(HaveKeyWithValue("test-annotation", "test-value"))
 		})
 
 		It("should not overwrite the user specified service port with the default one", func() {
