@@ -420,6 +420,16 @@ func (s *StorageConfiguration) ShouldResizeInUseVolumes() bool {
 	return *s.ResizeInUseVolumes
 }
 
+// GetEffectiveAutoGrow returns the autoGrow of the storage section when the
+// operator grows the volumes (AUTOGROW_ENABLED), nil otherwise: the section
+// is then handled as one without autoGrow
+func (s *StorageConfiguration) GetEffectiveAutoGrow() *AutoGrowConfiguration {
+	if s == nil || !configuration.Current.AutoGrowEnabled {
+		return nil
+	}
+	return s.AutoGrow
+}
+
 // GetThreshold returns the percentage of the filesystem used above which the
 // PVCs are grown
 func (a *AutoGrowConfiguration) GetThreshold() int {

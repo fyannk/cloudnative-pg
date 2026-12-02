@@ -418,6 +418,11 @@ type Data struct {
 	// spelling, unless the resource defines any of them itself. Enabled by
 	// default, as the OLM bundle declares the operator proxy-aware.
 	PropagateProxyEnv bool `json:"propagateProxyEnv" env:"PROPAGATE_PROXY_ENV"`
+
+	// AutoGrowEnabled is true when the operator grows the volumes whose
+	// storage section has autoGrow. Disabled by default: the autoGrow
+	// sections are then accepted and ignored, as upstream has no autoGrow.
+	AutoGrowEnabled bool `json:"autoGrowEnabled" env:"AUTOGROW_ENABLED"`
 }
 
 // Current is the configuration used by the operator

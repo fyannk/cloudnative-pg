@@ -37,6 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/configuration"
 	"github.com/cloudnative-pg/cloudnative-pg/internal/scheme"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/specs"
@@ -296,6 +297,24 @@ var _ = Describe("autoGrow plan", func() {
 		Expect(plan.sizes).To(BeEmpty())
 		Expect(plan.steps).To(BeEmpty())
 		Expect(plan.stops).To(BeEmpty())
+	})
+
+	// AUTOGROW_ENABLED off: the autoGrow sections are ignored, as upstream,
+	// down to the size of a new PVC
+	It("plans nothing and sizes new PVCs from the section when the operator does not enable autoGrow", func() {
+		configuration.Current.AutoGrowEnabled = false
+		Expect(HasAutoGrow(cluster)).To(BeFalse())
+
+		plan, err := planAutoGrow(cluster, dataPVCs("10Gi"), instancesReporting(reporting("1", used("pgdata", 10, 99))))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(plan.sizes).To(BeEmpty())
+		Expect(plan.steps).To(BeEmpty())
+		Expect(plan.stops).To(BeEmpty())
+
+		group := pvcGroup{role: utils.PVCRolePgData}
+		sized := withGroupSize(cluster.Spec.StorageConfiguration, group,
+			map[pvcGroup]resource.Quantity{group: resource.MustParse("50Gi")})
+		Expect(sized.Size).To(Equal(cluster.Spec.StorageConfiguration.Size))
 	})
 
 	It("keeps the size below the threshold", func() {

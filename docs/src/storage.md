@@ -392,6 +392,16 @@ spec:
 - `step` (default `20%`) is how much the PVCs are grown at a time: a percentage
   of their current size, or a quantity such as `5Gi`.
 
+The operator grows the volumes only when its `AUTOGROW_ENABLED` setting is
+`true` (see [Operator configuration](operator_conf.md)). It is `false` by
+default, as upstream has no `autoGrow`: a `Cluster` with an `autoGrow` section
+is then accepted with an admission warning, no volume is grown, and new PVCs
+are created at the size in the `Cluster`. When upgrading from a fork release
+earlier than `1.30.2-5`, which grew the volumes without this setting, set it to
+`true` before or with the upgrade, or the volumes stop growing. The volumes
+already grown keep their size, and the PVCs of new instances are created at
+the size in the `Cluster` until the setting is `true`.
+
 Each instance reports the space used on each of its volumes in its status,
 which the operator reads at least every 30 seconds. The operator grows a volume
 only on one of these signals:

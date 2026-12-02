@@ -26,6 +26,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/cloudnative-pg/cloudnative-pg/internal/configuration"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -36,6 +37,14 @@ func TestSpecs(t *testing.T) {
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "PersistentVolumeClaim reconciler")
 }
+
+// The specs exercise autoGrow, which the operator runs only when enabled;
+// the specs of a disabled autoGrow turn it off themselves
+var _ = BeforeEach(func() {
+	previous := configuration.Current.AutoGrowEnabled
+	configuration.Current.AutoGrowEnabled = true
+	DeferCleanup(func() { configuration.Current.AutoGrowEnabled = previous })
+})
 
 func makePVC(
 	clusterName string,
