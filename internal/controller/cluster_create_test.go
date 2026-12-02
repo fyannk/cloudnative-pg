@@ -2176,3 +2176,37 @@ var _ = Describe("bootstrapping a Cluster whose creations are rejected", func() 
 		Entry("snapshot recovery", "snapshot-recovery", "from volumeSnapshots"),
 	)
 })
+
+var _ = Describe("the metadata of the instance Jobs", func() {
+	// The Job and its Pods carry the layers of the instance Pods: an
+	// inherited Cluster label never replaces a MANDATORY_METADATA value
+	It("keeps the mandatory value over an inherited label of the Cluster", func(ctx SpecContext) {
+		previous := configuration.Current
+		configuration.Current = configuration.NewConfiguration()
+		DeferCleanup(func() { configuration.Current = previous })
+		configuration.Current.InheritedLabels = []string{"team"}
+		configuration.Current.MandatoryMetadata = `[{"targets": ["all"], "labels": {"team": "platform"}}]`
+		Expect(configuration.Current.ParseDefaultAndMandatoryMetadata()).To(Succeed())
+
+		env := buildTestEnvironment()
+		namespace := newFakeNamespace(env.client)
+		cluster := newFakeCNPGCluster(env.client, namespace, func(c *apiv1.Cluster) {
+			c.Spec.Instances = 1
+			c.Labels = map[string]string{"team": "foo"}
+		})
+		cluster.Status.Instances = 0
+		cluster.Status.ReadyInstances = 0
+		cluster.Status.InstanceNames = nil
+		cluster.Status.TargetPrimary = ""
+		cluster.Status.CurrentPrimary = ""
+
+		_, err := env.clusterReconciler.createPrimaryInstance(ctx, cluster)
+		Expect(err).To(MatchError(ErrNextLoop))
+
+		var jobs batchv1.JobList
+		Expect(env.client.List(ctx, &jobs, k8client.InNamespace(namespace))).To(Succeed())
+		Expect(jobs.Items).To(HaveLen(1))
+		Expect(jobs.Items[0].Labels).To(HaveKeyWithValue("team", "platform"))
+		Expect(jobs.Items[0].Spec.Template.Labels).To(HaveKeyWithValue("team", "platform"))
+	})
+})
