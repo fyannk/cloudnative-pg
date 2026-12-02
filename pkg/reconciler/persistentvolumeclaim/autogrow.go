@@ -624,7 +624,8 @@ func autoGrowStoppedCondition(stops []autoGrowStop) metav1.Condition {
 		var why string
 		switch stop.reason {
 		case apiv1.ConditionReasonWALArchivingFailing:
-			why = "the WAL archiving is failing, growing the volume would hide it; fix the archiving"
+			why = "the WAL archiving is failing, growing the volume would hide it; fix the archiving, " +
+				"or raise the size if PostgreSQL already stopped on a full volume, as it archives nothing until then"
 		case apiv1.ConditionReasonVolumeExpansionInfeasible:
 			why = fmt.Sprintf("the storage driver found the expansion of the PVC %s infeasible (%s), "+
 				"see the events of the PVC; to lower its request back, remove autoGrow from the section "+
