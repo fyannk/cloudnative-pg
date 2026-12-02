@@ -44,20 +44,22 @@ import (
 // "Cron Schedule" in docs/src/backup.md and "Available options" in
 // docs/src/operator_conf.md.
 //
-// No schedule used here comes due while the spec runs, and the scheduled
-// backups name a Cluster that does not exist: no backup is ever taken.
+// No schedule used here comes due near a run, whatever the clock: the ones
+// scheduled are due on the 29th of February, the others are suspended. The
+// scheduled backups name a Cluster that does not exist: no backup is ever
+// taken.
 var _ = Describe("ScheduledBackup cron format", Serial, Ordered,
 	Label(tests.LabelFork, tests.LabelDisruptive, tests.LabelBackupRestore), func() {
 		const (
 			namespacePrefix = "fork-cron-format"
 			level           = tests.Medium
 
-			// read with the seconds field first: the first day of every
-			// month at 01:00:00; read as standard cron: the first of January
-			// at 00:00
-			yearlySchedule = "0 0 1 1 *"
-			// read as standard cron: every five minutes
-			fiveMinutesSchedule = "*/5 * * * *"
+			// read with the seconds field first: the 29th of February at
+			// 00:00:00; not a valid standard schedule, with a day 0
+			secondsSchedule = "0 0 0 29 2"
+			// read as standard cron: the 29th of February at 00:00; not
+			// valid with the seconds field first, with an hour 29
+			standardSchedule = "0 0 29 2 *"
 
 			fieldCountWarning = "Schedule parameter may not have the right number of arguments"
 			fieldCountReason  = "ScheduleFieldCount"
@@ -89,6 +91,7 @@ var _ = Describe("ScheduledBackup cron format", Serial, Ordered,
 				Spec: apiv1.ScheduledBackupSpec{
 					Schedule: schedule,
 					Cluster:  apiv1.LocalObjectReference{Name: "no-such-cluster"},
+					Suspend:  new(true),
 				},
 			}
 		}
@@ -96,16 +99,17 @@ var _ = Describe("ScheduledBackup cron format", Serial, Ordered,
 		// kubectlCreate creates a ScheduledBackup as a user does, and
 		// returns what kubectl prints on its standard error, where the
 		// admission warnings are shown
-		kubectlCreate := func(name, schedule string) (string, error) {
+		kubectlCreate := func(name, schedule string, suspend bool) (string, error) {
 			manifest := fmt.Sprintf(`apiVersion: postgresql.cnpg.io/v1
 kind: ScheduledBackup
 metadata:
   name: %s
 spec:
   schedule: %q
+  suspend: %t
   cluster:
     name: no-such-cluster
-`, name, schedule)
+`, name, schedule, suspend)
 			path := filepath.Join(GinkgoT().TempDir(), name+".yaml")
 			Expect(os.WriteFile(path, []byte(manifest), 0o600)).To(Succeed())
 
@@ -140,7 +144,7 @@ spec:
 			const name = "five-fields-seconds"
 
 			By("showing an admission warning", func() {
-				stderr, err := kubectlCreate(name, yearlySchedule)
+				stderr, err := kubectlCreate(name, secondsSchedule, false)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(stderr).To(ContainSubstring(fieldCountWarning))
 			})
@@ -151,22 +155,21 @@ spec:
 					g.Expect(err).ToNot(HaveOccurred())
 					g.Expect(events).ToNot(BeEmpty())
 					g.Expect(events[0].Type).To(Equal(corev1.EventTypeWarning))
-					g.Expect(events[0].Message).To(ContainSubstring(yearlySchedule))
+					g.Expect(events[0].Message).To(ContainSubstring(secondsSchedule))
 				}, 120).Should(Succeed())
 			})
 
-			By("scheduling the next backup the first day of a month at 01:00:00", func() {
+			By("scheduling the next backup the 29th of February at 00:00:00", func() {
 				next := firstScheduleTime(name)
-				Expect(next.Day()).To(Equal(1), next.String())
-				Expect(next.Hour()).To(Equal(1), next.String())
+				Expect(next.Month()).To(Equal(time.February), next.String())
+				Expect(next.Day()).To(Equal(29), next.String())
+				Expect(next.Hour()).To(Equal(0), next.String())
 				Expect(next.Minute()).To(Equal(0), next.String())
 				Expect(next.Second()).To(Equal(0), next.String())
-				// within a month, while standard cron would wait for January
-				Expect(next).To(BeTemporally("<", time.Now().Add(32*24*time.Hour)))
 			})
 
 			By("warning about a schedule descriptor too, as upstream does", func() {
-				stderr, err := kubectlCreate("descriptor", "@yearly")
+				stderr, err := kubectlCreate("descriptor", "@yearly", true)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(stderr).To(ContainSubstring(fieldCountWarning))
 			})
@@ -177,23 +180,18 @@ spec:
 
 			setOperatorConfiguration(map[string]string{"SCHEDULED_BACKUP_CRON_FORMAT": "standard"})
 
-			// keep clear of the next multiple of five minutes, when the
-			// schedule comes due and the next one is computed
-			if untilDue := time.Until(time.Now().Truncate(5 * time.Minute).Add(5 * time.Minute)); untilDue < 30*time.Second {
-				time.Sleep(untilDue + 5*time.Second)
-			}
-
 			By("creating the ScheduledBackup without a warning", func() {
-				stderr, err := kubectlCreate(name, fiveMinutesSchedule)
+				stderr, err := kubectlCreate(name, standardSchedule, false)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(stderr).ToNot(ContainSubstring(fieldCountWarning))
 			})
 
-			By("scheduling the next backup at the next multiple of five minutes", func() {
+			By("scheduling the next backup the 29th of February at 00:00", func() {
 				next := firstScheduleTime(name)
-				Expect(next.Second()).To(Equal(0), next.String())
-				Expect(next.Minute()%5).To(Equal(0), next.String())
-				Expect(next).To(BeTemporally("~", time.Now(), 5*time.Minute+10*time.Second))
+				Expect(next.Month()).To(Equal(time.February), next.String())
+				Expect(next.Day()).To(Equal(29), next.String())
+				Expect(next.Hour()).To(Equal(0), next.String())
+				Expect(next.Minute()).To(Equal(0), next.String())
 			})
 
 			By("recording no ScheduleFieldCount event", func() {
@@ -201,20 +199,16 @@ spec:
 				Expect(err).ToNot(HaveOccurred())
 				Expect(events).To(BeEmpty())
 			})
-
-			By("deleting the ScheduledBackup before its schedule comes due", func() {
-				Expect(env.Client.Delete(env.Ctx, scheduledBackup(name, fiveMinutesSchedule))).To(Succeed())
-			})
 		})
 
 		It("refuses the creation of a five-field schedule with the seconds-strict format", func() {
 			setOperatorConfiguration(map[string]string{"SCHEDULED_BACKUP_CRON_FORMAT": "seconds-strict"})
 
 			By("refusing a five-field schedule, with its six-field equivalent in the message", func() {
-				err := env.Client.Create(env.Ctx, scheduledBackup("five-fields-strict", fiveMinutesSchedule))
+				err := env.Client.Create(env.Ctx, scheduledBackup("five-fields-strict", standardSchedule))
 				Expect(apierrors.IsInvalid(err)).To(BeTrue(), "%v", err)
 				Expect(err.Error()).To(ContainSubstring("spec.schedule"))
-				Expect(err.Error()).To(ContainSubstring(`"0 */5 * * * *"`))
+				Expect(err.Error()).To(ContainSubstring(`"0 0 0 29 2 *"`))
 			})
 
 			By("accepting a six-field schedule", func() {
@@ -228,7 +222,7 @@ spec:
 						ctrlclient.ObjectKey{Namespace: namespace, Name: "five-fields-seconds"}, current); err != nil {
 						return err
 					}
-					Expect(current.Spec.Schedule).To(Equal(yearlySchedule))
+					Expect(current.Spec.Schedule).To(Equal(secondsSchedule))
 					current.Spec.Suspend = new(true)
 					return env.Client.Update(env.Ctx, current)
 				})
