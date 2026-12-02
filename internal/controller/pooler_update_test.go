@@ -743,6 +743,41 @@ var _ = Describe("The metadata of the ServiceAccount of a Pooler", func() {
 		Expect(again.ResourceVersion).To(Equal(updated.ResourceVersion))
 	})
 
+	// The Role and the RoleBinding of the Pooler follow a rule added after
+	// their creation, as its ServiceAccount does
+	It("follows the rules for all on an existing Role and RoleBinding", func(ctx SpecContext) {
+		namespace := newFakeNamespace(env.client)
+		cluster := newFakeCNPGCluster(env.client, namespace)
+		pooler := newFakePooler(env.client, cluster)
+		res := &poolerManagedResources{Cluster: cluster}
+		key := types.NamespacedName{Name: pooler.Name, Namespace: namespace}
+
+		Expect(env.poolerReconciler.updateRBAC(ctx, pooler, res)).To(Succeed())
+		var role rbacv1.Role
+		var roleBinding rbacv1.RoleBinding
+		Expect(env.client.Get(ctx, key, &role)).To(Succeed())
+		Expect(env.client.Get(ctx, key, &roleBinding)).To(Succeed())
+		Expect(role.Labels).NotTo(HaveKey("example.com/tier"))
+
+		pooler.Spec.MetadataPropagation = []apiv1.MetadataPropagationRule{{
+			Targets: []apiv1.MetadataPropagationTarget{"all"},
+			Labels:  map[string]string{"example.com/tier": "pooler"},
+		}}
+		res.Role, res.RoleBinding = role.DeepCopy(), roleBinding.DeepCopy()
+		Expect(env.poolerReconciler.updateRBAC(ctx, pooler, res)).To(Succeed())
+		Expect(env.client.Get(ctx, key, &role)).To(Succeed())
+		Expect(env.client.Get(ctx, key, &roleBinding)).To(Succeed())
+		Expect(role.Labels).To(HaveKeyWithValue("example.com/tier", "pooler"))
+		Expect(roleBinding.Labels).To(HaveKeyWithValue("example.com/tier", "pooler"))
+
+		// Up to date: no update
+		res.Role, res.RoleBinding = role.DeepCopy(), roleBinding.DeepCopy()
+		Expect(env.poolerReconciler.updateRBAC(ctx, pooler, res)).To(Succeed())
+		var again rbacv1.Role
+		Expect(env.client.Get(ctx, key, &again)).To(Succeed())
+		Expect(again.ResourceVersion).To(Equal(role.ResourceVersion))
+	})
+
 	It("never changes a ServiceAccount named in the Pooler", func(ctx SpecContext) {
 		namespace := newFakeNamespace(env.client)
 		cluster := newFakeCNPGCluster(env.client, namespace)
