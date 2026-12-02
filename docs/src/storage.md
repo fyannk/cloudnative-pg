@@ -438,8 +438,12 @@ above its threshold and:
   growing the volume would only hide the failure until `maxSize`;
 - the storage driver found the expansion of one of its PVCs infeasible, as
   reported by the `allocatedResourceStatuses` of the PVC (reason
-  `VolumeExpansionInfeasible`): Kubernetes does not retry such an expansion,
-  and the events of the PVC give its cause.
+  `VolumeExpansionInfeasible`): Kubernetes does not complete such an
+  expansion, and the events of the PVC give its cause. Lowering the request of
+  the PVC back, as Kubernetes allows to recover, is undone by the operator
+  while the section has `autoGrow`: remove `autoGrow` from the section and set
+  its `resizeInUseVolumes` to `false` first, then lower the request, and set
+  them back once the storage can expand the volume.
 
 The WAL archiving is failing when the `ContinuousArchiving` condition of the
 `Cluster` is `False`. Only the instances set this condition, each time they

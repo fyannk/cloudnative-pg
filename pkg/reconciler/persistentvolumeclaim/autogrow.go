@@ -626,8 +626,9 @@ func autoGrowStoppedCondition(stops []autoGrowStop) metav1.Condition {
 		case apiv1.ConditionReasonWALArchivingFailing:
 			why = "the WAL archiving is failing, growing the volume would hide it; fix the archiving"
 		case apiv1.ConditionReasonVolumeExpansionInfeasible:
-			why = fmt.Sprintf("the storage driver found the expansion of the PVC %s infeasible (%s) "+
-				"and does not retry it; see the events of the PVC", stop.pvcName, stop.resizeStatus)
+			why = fmt.Sprintf("the storage driver found the expansion of the PVC %s infeasible (%s), "+
+				"see the events of the PVC; to lower its request back, remove autoGrow from the section "+
+				"and set its resizeInUseVolumes to false first", stop.pvcName, stop.resizeStatus)
 		default:
 			why = "it reached the autoGrow maxSize; raise maxSize, or the size, to grow it again"
 		}
