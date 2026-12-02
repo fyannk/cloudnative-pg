@@ -1292,6 +1292,13 @@ const (
 	// in ClusterStatus.DivergedInstances: a diverged instance is never
 	// promoted, so no instance can replace the primary.
 	ConditionNoPromotableInstance ClusterConditionType = "NoPromotableInstance"
+
+	// ConditionTopologyUnavailable is True when the topology of the instances
+	// needs node labels (.spec.postgresql.syncReplicaElectionConstraint or
+	// .spec.postgresql.synchronous.nodeFailureDomainKeys) and the operator
+	// does not read the Node API: the topology cannot be extracted, and the
+	// instance manager stops waiting for it.
+	ConditionTopologyUnavailable ClusterConditionType = "TopologyUnavailable"
 )
 
 // ConditionStatus defines conditions of resources
@@ -1375,6 +1382,10 @@ const (
 	// ConditionReasonOnlyDivergedInstances is the reason set on
 	// ConditionNoPromotableInstance=True.
 	ConditionReasonOnlyDivergedInstances ConditionReason = "OnlyDivergedInstances"
+
+	// ConditionReasonNodeAccessUnavailable is the reason set on
+	// ConditionTopologyUnavailable when the operator does not read the Node API
+	ConditionReasonNodeAccessUnavailable ConditionReason = "NodeAccessUnavailable"
 )
 
 // EmbeddedObjectMetadata contains metadata to be inherited by all resources related to a Cluster

@@ -84,6 +84,16 @@ func NewClusterAdmissionGuard() *guard.Admission[*apiv1.Cluster] {
 	}
 }
 
+// NewInstanceClusterAdmissionGuard creates the guard of the reconciliation
+// loop of the instance manager. It does not check the optional APIs, which
+// only the operator probes.
+func NewInstanceClusterAdmissionGuard() *guard.Admission[*apiv1.Cluster] {
+	return &guard.Admission[*apiv1.Cluster]{
+		Defaulter: &ClusterCustomDefaulter{},
+		Validator: newBypassableValidator[*apiv1.Cluster](&ClusterCustomValidator{skipOptionalAPIs: true}),
+	}
+}
+
 // NOTE: The 'path' attribute must follow a specific pattern and should not be modified directly here.
 // Modifying the path for an invalid path can cause API server errors; failing to locate the webhook.
 // +kubebuilder:webhook:webhookVersions={v1},admissionReviewVersions={v1},path=/mutate-postgresql-cnpg-io-v1-cluster,mutating=true,failurePolicy=fail,groups=postgresql.cnpg.io,resources=clusters,verbs=create;update,versions=v1,name=mcluster.cnpg.io,sideEffects=None
@@ -108,10 +118,16 @@ func (d *ClusterCustomDefaulter) Default(_ context.Context, cluster *apiv1.Clust
 
 // ClusterCustomValidator struct is responsible for validating the Cluster resource
 // when it is created, updated, or deleted.
-type ClusterCustomValidator struct{}
+type ClusterCustomValidator struct {
+	// skipOptionalAPIs disables the checks about the optional APIs
+	skipOptionalAPIs bool
+}
 
 // ValidateCreate implements webhook.CustomValidator so a webhook will be registered for the type Cluster.
-func (v *ClusterCustomValidator) ValidateCreate(_ context.Context, cluster *apiv1.Cluster) (admission.Warnings, error) {
+func (v *ClusterCustomValidator) ValidateCreate(
+	ctx context.Context,
+	cluster *apiv1.Cluster,
+) (admission.Warnings, error) {
 	clusterLog.Debug("Validation for Cluster upon creation", "name", cluster.GetName(), "namespace",
 		cluster.GetNamespace())
 
@@ -120,6 +136,15 @@ func (v *ClusterCustomValidator) ValidateCreate(_ context.Context, cluster *apiv
 		v.validateBootstrapRecoveryWalSource(cluster)...,
 	)
 	allWarnings := v.getAdmissionWarnings(cluster)
+	var stored *apiv1.Cluster
+	if !isAdmissionRequest(ctx) {
+		stored = cluster
+	}
+	if !v.skipOptionalAPIs {
+		apiErrs, apiWarnings := getClusterUnavailableAPIProblems(cluster, stored)
+		allErrs = append(allErrs, apiErrs...)
+		allWarnings = append(allWarnings, apiWarnings...)
+	}
 
 	if len(allErrs) == 0 {
 		return allWarnings, nil
@@ -146,6 +171,9 @@ func (v *ClusterCustomValidator) ValidateUpdate(
 		v.validateClusterChanges(cluster, oldCluster)...,
 	)
 	allWarnings := v.getAdmissionWarnings(cluster)
+	apiErrs, apiWarnings := getClusterUnavailableAPIProblems(cluster, oldCluster)
+	allErrs = append(allErrs, apiErrs...)
+	allWarnings = append(allWarnings, apiWarnings...)
 
 	if len(allErrs) == 0 {
 		return allWarnings, nil

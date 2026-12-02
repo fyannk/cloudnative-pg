@@ -283,7 +283,7 @@ func runSubCommand( //nolint: gocyclo,gocognit
 		pluginRepository,
 		availablePluginNames,
 		leaseRunnable,
-		webhookv1.NewClusterAdmissionGuard(),
+		webhookv1.NewInstanceClusterAdmissionGuard(),
 		mgr.GetEventRecorderFor("instance-manager"), //nolint:staticcheck
 	)
 	err = ctrl.NewControllerManagedBy(mgr).
