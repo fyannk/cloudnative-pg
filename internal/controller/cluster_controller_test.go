@@ -2250,3 +2250,19 @@ var _ = Describe("requireWALArchivingPluginOrDelete", func() {
 		Expect(podExists(ctx, replica.Pod.Name)).To(BeTrue())
 	})
 })
+
+var _ = Describe("The interval of the storage checks", func() {
+	refused := metav1.Condition{
+		Type: string(apiv1.ConditionVolumeExpansionRefused), Status: metav1.ConditionTrue,
+		Reason: string(apiv1.ConditionReasonExpansionForbidden),
+	}
+
+	It("is zero when no storage check applies", func() {
+		Expect(storageRequeueInterval(&apiv1.Cluster{})).To(BeZero())
+	})
+
+	It("retries a refused expansion", func() {
+		cluster := &apiv1.Cluster{Status: apiv1.ClusterStatus{Conditions: []metav1.Condition{refused}}}
+		Expect(storageRequeueInterval(cluster)).To(Equal(persistentvolumeclaim.VolumeExpansionRetryInterval))
+	})
+})
