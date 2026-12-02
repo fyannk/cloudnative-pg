@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	volumesnapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
@@ -2049,6 +2050,9 @@ var _ = Describe("createPostgresClusterObjects", func() {
 
 	It("still creates the primary Lease when the default monitoring queries fail", func(ctx SpecContext) {
 		Expect(r.createPostgresClusterObjects(ctx, cluster)).To(Succeed())
+		// the same failure at the next reconciliations is not reported again
+		Expect(r.createPostgresClusterObjects(ctx, cluster)).To(Succeed())
+		Expect(r.createPostgresClusterObjects(ctx, cluster)).To(Succeed())
 
 		expectResourceDoesntExist(r.Client, apiv1.DefaultMonitoringConfigMapName, clusterNamespace,
 			&corev1.ConfigMap{})
@@ -2059,7 +2063,13 @@ var _ = Describe("createPostgresClusterObjects", func() {
 		for event := range recorder.Events {
 			events = append(events, event)
 		}
-		Expect(events).To(ContainElement(HavePrefix("Warning DefaultMonitoringQueriesError")))
+		var failures []string
+		for _, event := range events {
+			if strings.HasPrefix(event, "Warning DefaultMonitoringQueriesError") {
+				failures = append(failures, event)
+			}
+		}
+		Expect(failures).To(HaveLen(1))
 	})
 })
 
