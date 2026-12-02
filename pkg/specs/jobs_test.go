@@ -400,3 +400,15 @@ var _ = Describe("Command restoring a volume snapshot", func() {
 		Expect(replica.Command).To(ContainElement("--immediate"))
 	})
 })
+
+var _ = DescribeTable("the bootstrap method named by the InstanceCreated event",
+	func(role jobRole, method string) {
+		Expect(role.Description()).To(Equal(method))
+	},
+	Entry("primary bootstrap", jobRoleInitDB, "initdb"),
+	Entry("import", jobRoleImport, "import"),
+	Entry("replica join", jobRoleJoin, "join"),
+	Entry("physical backup", jobRolePGBaseBackup, "from physical backup"),
+	Entry("object-store recovery", jobRoleFullRecovery, "from backup"),
+	Entry("snapshot recovery", jobRoleSnapshotRecovery, "from volumeSnapshots"),
+)

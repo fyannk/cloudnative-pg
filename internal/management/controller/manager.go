@@ -60,6 +60,9 @@ type PrimaryLeaseAcquirer interface {
 	// MarkPromoting records on the primary lease that this pod is about to
 	// promote, replacing the position of the previous primary
 	MarkPromoting(ctx context.Context) error
+
+	// WaitReason says why the lease is not held yet
+	WaitReason() string
 }
 
 // InstanceReconciler reconciles the status of the Cluster resource with
