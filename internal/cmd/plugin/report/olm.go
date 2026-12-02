@@ -28,6 +28,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -47,7 +48,9 @@ func getOlmResourceList(
 		Resource: resource,
 	}
 
+	// an object carrying the labels of both packages is listed once
 	var result *unstructured.UnstructuredList
+	seen := make(map[types.UID]bool)
 	for _, label := range getLabelsOperatorsNamespace() {
 		resourceList, err := dynamicClient.Resource(gvr).Namespace(namespace).
 			List(ctx, metav1.ListOptions{LabelSelector: label})
@@ -55,10 +58,14 @@ func getOlmResourceList(
 			return nil, fmt.Errorf("could not list resource: %v, %v", gvr, err)
 		}
 		if result == nil {
-			result = resourceList
-			continue
+			result = &unstructured.UnstructuredList{Object: resourceList.Object}
 		}
-		result.Items = append(result.Items, resourceList.Items...)
+		for _, item := range resourceList.Items {
+			if !seen[item.GetUID()] {
+				seen[item.GetUID()] = true
+				result.Items = append(result.Items, item)
+			}
+		}
 	}
 
 	return result, nil
