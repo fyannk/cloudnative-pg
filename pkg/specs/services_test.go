@@ -174,6 +174,20 @@ var _ = Describe("BuildManagedServices", func() {
 			}))
 		})
 
+		// the services target of the metadata rules covers every Service of the
+		// Cluster, the additional ones too, and not the other objects
+		It("should apply the metadata rules of the services", func() {
+			cluster.Spec.MetadataPropagation = []apiv1.MetadataPropagationRule{
+				{Targets: []apiv1.MetadataPropagationTarget{"services"}, Labels: map[string]string{"lb-pool": "databases"}},
+				{Targets: []apiv1.MetadataPropagationTarget{"pgPods"}, Labels: map[string]string{"mesh": "on"}},
+			}
+			services, err := BuildManagedServices(cluster)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(services).To(HaveLen(1))
+			Expect(services[0].ObjectMeta.Labels).To(HaveKeyWithValue("lb-pool", "databases"))
+			Expect(services[0].ObjectMeta.Labels).NotTo(HaveKey("mesh"))
+		})
+
 		It("should not overwrite the user specified service port with the default one", func() {
 			cluster.Spec.Managed.Services.Additional[0].ServiceTemplate.Spec.Ports = []corev1.ServicePort{
 				{
