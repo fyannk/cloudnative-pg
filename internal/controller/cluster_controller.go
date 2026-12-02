@@ -627,21 +627,11 @@ func (r *ClusterReconciler) reconcile(ctx context.Context, cluster *apiv1.Cluste
 	// Run plugin post-reconcile hooks, sync per-plugin statuses, and
 	// register PhaseHealthy as the LAST status mutation. See #8582.
 	final, err := r.finalizeReconciliation(ctx, cnpgiClient.GetPluginClientFromContext(ctx), cluster)
-	if err == nil && final.IsZero() && persistentvolumeclaim.IsVolumeExpansionRefused(cluster) {
-		// the refused expansion did not stop this pass, nothing else
-		// would retry it
-		return ctrl.Result{RequeueAfter: persistentvolumeclaim.VolumeExpansionRetryInterval}, nil
+	if err != nil || !final.IsZero() {
+		return final, err
 	}
-	if err == nil && final.IsZero() && persistentvolumeclaim.IsFileSystemResizeAwaited(resources.pvcs.Items) {
-		// a filesystem still waiting after the grace period means a Pod
-		// to restart, which nothing else would tell
-		return ctrl.Result{RequeueAfter: persistentvolumeclaim.FileSystemResizeGracePeriod}, nil
-	}
-	if err == nil && final.IsZero() && persistentvolumeclaim.HasAutoGrow(cluster) {
-		// a volume filling up changes nothing the operator watches
-		return ctrl.Result{RequeueAfter: persistentvolumeclaim.AutoGrowCheckInterval}, nil
-	}
-	return final, err
+
+	return ctrl.Result{RequeueAfter: storageRequeueInterval(cluster, resources.pvcs.Items)}, nil
 }
 
 // evaluatePodReadinessGuards short-circuits the reconciliation loop with a
@@ -1919,4 +1909,22 @@ func (r *ClusterReconciler) errorBegins(cluster *apiv1.Cluster, path string, err
 		return false
 	}
 	return r.reportedErrors.begins(key, err.Error())
+}
+
+// storageRequeueInterval is the interval of the next reconciliation of a
+// Cluster whose storage is to be checked again although nothing the operator
+// watches changes: a refused expansion to retry, a filesystem resize waiting
+// for its Pod, a volume with autoGrow filling up. The shortest interval that
+// applies wins; zero when none does.
+func storageRequeueInterval(cluster *apiv1.Cluster, pvcs []corev1.PersistentVolumeClaim) time.Duration {
+	var interval time.Duration
+	within := func(applies bool, candidate time.Duration) {
+		if applies && (interval == 0 || candidate < interval) {
+			interval = candidate
+		}
+	}
+	within(persistentvolumeclaim.IsVolumeExpansionRefused(cluster), persistentvolumeclaim.VolumeExpansionRetryInterval)
+	within(persistentvolumeclaim.IsFileSystemResizeAwaited(pvcs), persistentvolumeclaim.FileSystemResizeGracePeriod)
+	within(persistentvolumeclaim.HasAutoGrow(cluster), persistentvolumeclaim.AutoGrowCheckInterval)
+	return interval
 }
