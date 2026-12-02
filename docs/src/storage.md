@@ -619,7 +619,7 @@ $ kubectl delete pvc/cluster-example-3 pod/cluster-example-3
     every volume. A section with [`autoGrow`](#growing-the-volumes-automatically)
     follows its own flag only.
     As upstream, a change of `volumeAttributesClassName` is applied only when
-    `.spec.storage.pvcTemplate` is set and `.spec.storage` allows the resize.
+    `.spec.storage.pvcTemplate` is set, whatever the `resizeInUseVolumes` flags say.
     The operator then applies to each volume the class in the `pvcTemplate` of
     its own section.
 :::
