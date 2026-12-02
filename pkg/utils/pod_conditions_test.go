@@ -253,3 +253,17 @@ var _ = DescribeTable("PodInactiveReason",
 	}, "container postgres waiting (ContainerCreating)"),
 	Entry("a Pending Pod reporting nothing yet", corev1.Pod{Status: corev1.PodStatus{Phase: corev1.PodPending}}, ""),
 )
+
+// The Pod may come from the cache of the operator, shared by every reader:
+// reading its reason must not write into it
+var _ = It("PodInactiveReason leaves the container statuses of the Pod untouched", func() {
+	initStatuses := make([]corev1.ContainerStatus, 1, 2)
+	initStatuses[0] = corev1.ContainerStatus{Name: "bootstrap-controller"}
+	pod := corev1.Pod{Status: corev1.PodStatus{
+		Phase:                 corev1.PodPending,
+		InitContainerStatuses: initStatuses,
+		ContainerStatuses:     []corev1.ContainerStatus{{Name: "postgres"}},
+	}}
+	Expect(PodInactiveReason(pod)).To(BeEmpty())
+	Expect(initStatuses[:2][1].Name).To(BeEmpty())
+})

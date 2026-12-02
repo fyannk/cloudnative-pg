@@ -21,6 +21,7 @@ package utils
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
@@ -103,7 +104,9 @@ func PodInactiveReason(pod corev1.Pod) string {
 		}
 	}
 
-	for _, container := range append(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses...) {
+	// a new slice: append could write into the spare capacity of the
+	// statuses of the Pod, which may be the one of the cache
+	for _, container := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses) {
 		if container.State.Waiting != nil {
 			return joinReasonAndMessage(
 				fmt.Sprintf("container %s waiting", container.Name),
