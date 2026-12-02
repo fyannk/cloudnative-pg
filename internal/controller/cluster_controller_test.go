@@ -1948,3 +1948,30 @@ var _ = Describe("ensureNoFailoverOnFullDisk", func() {
 		Expect(recorder.Events).To(Receive(ContainSubstring("ReconciliationFailed")))
 	})
 })
+
+var _ = Describe("The interval of the storage checks", func() {
+	refused := metav1.Condition{
+		Type: string(apiv1.ConditionVolumeExpansionRefused), Status: metav1.ConditionTrue,
+		Reason: string(apiv1.ConditionReasonExpansionForbidden),
+	}
+	withAutoGrow := func(cluster *apiv1.Cluster) {
+		cluster.Spec.StorageConfiguration = apiv1.StorageConfiguration{
+			Size: "1Gi", AutoGrow: &apiv1.AutoGrowConfiguration{},
+		}
+	}
+
+	It("is zero when no storage check applies", func() {
+		Expect(storageRequeueInterval(&apiv1.Cluster{}, nil)).To(BeZero())
+	})
+
+	It("retries a refused expansion", func() {
+		cluster := &apiv1.Cluster{Status: apiv1.ClusterStatus{Conditions: []metav1.Condition{refused}}}
+		Expect(storageRequeueInterval(cluster, nil)).To(Equal(persistentvolumeclaim.VolumeExpansionRetryInterval))
+	})
+
+	It("keeps the autoGrow check interval while an expansion is refused", func() {
+		cluster := &apiv1.Cluster{Status: apiv1.ClusterStatus{Conditions: []metav1.Condition{refused}}}
+		withAutoGrow(cluster)
+		Expect(storageRequeueInterval(cluster, nil)).To(Equal(persistentvolumeclaim.AutoGrowCheckInterval))
+	})
+})
