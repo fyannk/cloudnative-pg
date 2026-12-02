@@ -940,19 +940,23 @@ func (r *ClusterReconciler) registerFailedInstanceJobs(
 
 // growVolumesDuringInstanceJob keeps autoGrow going while a Job creates an
 // instance: creating a replica can take hours, during which the volumes of
-// the running instances keep filling
+// the running instances keep filling. A failure is reported and must not
+// replace the poll of the Job by the error backoff.
 func (r *ClusterReconciler) growVolumesDuringInstanceJob(
 	ctx context.Context,
 	cluster *apiv1.Cluster,
 	resources *managedResources,
 	instancesStatus postgres.PostgresqlStatusList,
-) error {
+) {
 	if !persistentvolumeclaim.HasAutoGrow(cluster) {
-		return nil
+		return
 	}
-	_, err := persistentvolumeclaim.ReconcileExisting(
-		ctx, r.Client, r.Recorder, cluster, resources.pvcs.Items, instancesStatus)
-	return err
+	if _, err := persistentvolumeclaim.ReconcileExisting(
+		ctx, r.Client, r.Recorder, cluster, resources.pvcs.Items, instancesStatus,
+	); err != nil {
+		log.FromContext(ctx).Error(err, "Cannot reconcile the PVCs while an instance Job is running")
+		recordReconciliationError(r.Recorder, cluster, err)
+	}
 }
 
 // reconcileResources updates all the objects managed by the controller
@@ -994,8 +998,8 @@ func (r *ClusterReconciler) reconcileResources(
 
 	if len(runningJobs) > 0 {
 		contextLogger.Debug("A job is currently running. Waiting", "runningJobs", runningJobs)
-		return ctrl.Result{RequeueAfter: 5 * time.Second},
-			r.growVolumesDuringInstanceJob(ctx, cluster, resources, instancesStatus)
+		r.growVolumesDuringInstanceJob(ctx, cluster, resources, instancesStatus)
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 
 	if result, err := r.deleteTerminatedPods(ctx, cluster, resources); err != nil {
