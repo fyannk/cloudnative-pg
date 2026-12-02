@@ -893,6 +893,7 @@ func (r *ClusterReconciler) createOrPatchDefaultMetricsConfigmap(ctx context.Con
 			},
 		}
 		utils.SetOperatorVersion(&newConfigMap.ObjectMeta, versions.Version)
+		setOperatorMetadata(&newConfigMap.ObjectMeta, metadatarules.All)
 		return r.Create(ctx, &newConfigMap)
 	}
 
@@ -905,8 +906,10 @@ func (r *ClusterReconciler) createOrPatchDefaultMetricsConfigmap(ctx context.Con
 	}
 
 	// A copy created before the cache label existed must get it, or a filtered
-	// cache never holds it and every reconciliation reads it from the API server
-	if err := ensureReconcileLabel(ctx, r.Client, &targetConfigMap); err != nil {
+	// cache never holds it and every reconciliation reads it from the API
+	// server. It gets the default and mandatory metadata of the operator too.
+	if err := ensureOperatorMetadata(ctx, r.Client, &targetConfigMap, &targetConfigMap.ObjectMeta,
+		metadatarules.All); err != nil {
 		return fmt.Errorf("while labelling default monitoring queries configmap: %w", err)
 	}
 
@@ -988,6 +991,7 @@ func (r *ClusterReconciler) createOrPatchDefaultMetricsSecret(ctx context.Contex
 			},
 		}
 		utils.SetOperatorVersion(&newSecret.ObjectMeta, versions.Version)
+		setOperatorMetadata(&newSecret.ObjectMeta, metadatarules.Secrets)
 		return r.Create(ctx, &newSecret)
 	}
 
@@ -1000,8 +1004,10 @@ func (r *ClusterReconciler) createOrPatchDefaultMetricsSecret(ctx context.Contex
 	}
 
 	// A copy created before the cache label existed must get it, or a filtered
-	// cache never holds it and every reconciliation reads it from the API server
-	if err := ensureReconcileLabel(ctx, r.Client, &targetSecret); err != nil {
+	// cache never holds it and every reconciliation reads it from the API
+	// server. It gets the default and mandatory metadata of the operator too.
+	if err := ensureOperatorMetadata(ctx, r.Client, &targetSecret, &targetSecret.ObjectMeta,
+		metadatarules.Secrets); err != nil {
 		return fmt.Errorf("while labelling default monitoring queries secret: %w", err)
 	}
 

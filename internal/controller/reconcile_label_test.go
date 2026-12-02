@@ -232,6 +232,44 @@ var _ = Describe("the cache label on the default monitoring query copies", func(
 		Expect(secret.Labels).To(HaveKeyWithValue(utils.WatchedLabelName, "true"))
 	})
 
+	// The copies are shared by the Clusters of the namespace: they take the
+	// default and mandatory metadata of the operator, as every object it
+	// creates, and none of the rules of a Cluster
+	It("gets the default and mandatory metadata of the operator, created or older", func(ctx SpecContext) {
+		configuration.Current.DefaultMetadata = `[{"targets": ["all"], "labels": {"team": "unassigned"}}]`
+		configuration.Current.MandatoryMetadata = `[{"resources": ["Cluster"], "targets": ["all"],
+			"labels": {"cost-centre": "dbaas"}},
+			{"targets": ["secrets"], "annotations": {"example.com/kind": "secret"}}]`
+		Expect(configuration.Current.ParseDefaultAndMandatoryMetadata()).To(Succeed())
+		cluster.Spec.InheritedMetadata = &apiv1.EmbeddedObjectMetadata{Labels: map[string]string{"own": "x"}}
+
+		olderConfigMap := olderCopyMeta(apiv1.DefaultMonitoringConfigMapName)
+		olderConfigMap.Labels["team"] = "payments"
+		Expect(env.client.Create(ctx, &corev1.ConfigMap{
+			ObjectMeta: olderConfigMap,
+			Data:       map[string]string{apiv1.DefaultMonitoringKey: "queries"},
+		})).To(Succeed())
+
+		Expect(env.clusterReconciler.createOrPatchDefaultMetrics(ctx, cluster)).To(Succeed())
+
+		var configMap corev1.ConfigMap
+		Expect(env.client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: apiv1.DefaultMonitoringConfigMapName},
+			&configMap)).To(Succeed())
+		Expect(configMap.Labels).To(HaveKeyWithValue("cost-centre", "dbaas"))
+		Expect(configMap.Labels).To(HaveKeyWithValue("team", "payments"))
+		Expect(configMap.Labels).ToNot(HaveKey("own"))
+		Expect(configMap.Annotations).ToNot(HaveKey("example.com/kind"))
+
+		var secret corev1.Secret
+		Expect(env.client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: apiv1.DefaultMonitoringSecretName},
+			&secret)).To(Succeed())
+		Expect(secret.Labels).To(HaveKeyWithValue("cost-centre", "dbaas"))
+		Expect(secret.Labels).To(HaveKeyWithValue("team", "unassigned"))
+		Expect(secret.Labels).To(HaveKeyWithValue(utils.ReconcileLabelName, "true"))
+		Expect(secret.Annotations).To(HaveKeyWithValue("example.com/kind", "secret"))
+		Expect(secret.Annotations).To(HaveKey(utils.OperatorVersionAnnotationName))
+	})
+
 	It("is not added to an object of the same name the operator did not create", func(ctx SpecContext) {
 		foreignMeta := metav1.ObjectMeta{Name: apiv1.DefaultMonitoringConfigMapName, Namespace: namespace}
 		Expect(env.client.Create(ctx, &corev1.ConfigMap{
