@@ -262,6 +262,10 @@ $ kubectl get storageclass -o jsonpath='{$.allowVolumeExpansion}' premium-storag
 true
 ```
 
+A PVC not bound to a volume yet, such as the one of a replica whose Pod
+cannot be scheduled, is resized once bound: the API server refuses to change
+its request before.
+
 ### When the expansion is refused
 
 The API server refuses to expand a PVC when its `StorageClass` does not allow
@@ -324,6 +328,207 @@ doesn't support that, you must delete the pod to trigger the resize.
 The best way to proceed is to delete one pod at a time, starting from replicas
 and waiting for each pod to be back up.
 
+The operator tells when this is needed: when the filesystem of a resized volume
+still waits for its resize after two minutes, the `Cluster` gets the
+`VolumeResizePending` condition and a `Warning` event naming the instances to
+restart. The operator does not restart them itself. The condition turns
+`False` once no volume waits anymore.
+
+For a volume with [`autoGrow`](#growing-the-volumes-automatically), a PVC
+created for a new or re-created instance gets the largest size among the
+existing PVCs of its volume, when it is above the size of the `Cluster`: a
+grown volume keeps that size on every instance. Without `autoGrow`, a new PVC
+always gets the size of the `Cluster`.
+
+### Growing the volumes automatically
+
+The `autoGrow` stanza of a storage section grows its PVCs when their filesystem
+is almost full, up to a maximum size, without changing the size in the
+`Cluster`. It can be set in `storage`, in `walStorage` and in the `storage` of
+each tablespace, and applies to the volumes of its own section:
+
+```yaml
+spec:
+  storage:
+    size: 10Gi
+    autoGrow:
+      maxSize: 100Gi
+      threshold: 80
+      step: 20%
+```
+
+- `maxSize` (required) is the size the PVCs are never grown beyond.
+- `threshold` (default `80`, from `50` to `95`) is the percentage of the
+  filesystem used, on any instance, above which the PVCs are grown.
+- `step` (default `20%`) is how much the PVCs are grown at a time: a percentage
+  of their current size, or a quantity such as `5Gi`.
+
+The operator grows the volumes only when its `AUTOGROW_ENABLED` setting is
+`true` (see [Operator configuration](operator_conf.md)). It is `false` by
+default, as upstream has no `autoGrow`: a `Cluster` with an `autoGrow` section
+is then accepted with an admission warning, no volume is grown, and new PVCs
+are created at the size in the `Cluster`. When upgrading from a fork release
+earlier than `1.30.2-5`, which grew the volumes without this setting, set it to
+`true` before or with the upgrade, or the volumes stop growing. The volumes
+already grown keep their size, and the PVCs of new instances are created at
+the size in the `Cluster` until the setting is `true`.
+
+Each instance reports the space used on each of its volumes in its status,
+which the operator reads at least every 30 seconds. The operator grows a volume
+only on one of these signals:
+
+- **the usage reported while PostgreSQL is up**: the most used filesystem of
+  the volume, among the instances, crosses the threshold;
+- **an explicit full-disk stop**: the instance manager of an instance named
+  the volume as full when exiting, as described below. The instance counts as fully used for that
+  volume, once per stop: the PostgreSQL container stays terminated, then not
+  ready, until the kubelet restarts it, which can take minutes in
+  `CrashLoopBackOff`. The operator records the stop it grew the volume for, by
+  the time the container finished, in the `cnpg.io/autoGrowLastTermination`
+  annotation of the PVC of the instance, and grows the volume again only for a
+  new stop. A stop while the volume is already being grown is attributed to
+  that growth.
+
+An instance that cannot report its usage for another reason, the instance
+manager being unreachable for example, never grows a volume.
+
+On a signal, the operator grows the PVCs of that volume on every instance
+together, by one step, through the same path as a change of the size, and
+records a `Normal` event `VolumeAutoGrow`. It grows them again only once every
+PVC of the volume got the size of the previous step: a PVC whose expansion was
+refused, by a quota or by its `StorageClass`, still requests its old size and
+holds the next step back, so the other PVCs are not grown up to `maxSize` while
+it stays behind. A PVC not bound to a volume yet, such as the PVC of a replica
+being created whose Pod cannot be scheduled, holds nothing back: it is grown
+once bound, as the size of a PVC cannot change before. Neither does the PVC of
+an instance whose Pod does not run, its node being lost for example: its
+filesystem is resized only once a Pod mounts it.
+
+While an instance is not active, a Pod being created, `Pending` or
+`Terminating` for example, the operator does not reconcile the PVCs of the
+`Cluster`, as for a change of the size, and autoGrow waits with them. Two
+cases do not wait: a volume still grows while a Job creates an instance, and
+after an instance stops because its volume is full, as described below.
+
+The size in the `Cluster` is never changed: the PVCs are the record of the
+growth. A manifest kept in Git therefore stays in sync, and a `Cluster`
+re-created from it keeps the size of its existing PVCs. Raising the size in the
+`Cluster` above the grown size still works, and lowering it is still refused.
+
+The operator does not grow a volume, and sets the `VolumeAutoGrowStopped`
+condition of the `Cluster` to `True` with a `Warning` event, when the volume is
+above its threshold and:
+
+- it reached `maxSize` (reason `MaxSizeReached`);
+- it holds the WAL files and the WAL archiving is failing (reason
+  `WALArchivingFailing`): the WAL files that cannot be archived are kept, and
+  growing the volume would only hide the failure until `maxSize`. Once
+  PostgreSQL has stopped on the full volume, it archives nothing and the
+  condition stays: raise the size in the `Cluster` to let it start again;
+- the storage driver found the expansion of one of its PVCs infeasible, as
+  reported by the `allocatedResourceStatuses` of the PVC (reason
+  `VolumeExpansionInfeasible`): Kubernetes does not complete such an
+  expansion, and the events of the PVC give its cause. Lowering the request of
+  the PVC back, as Kubernetes allows to recover, is undone by the operator
+  while the section has `autoGrow`: remove `autoGrow` from the section and set
+  its `resizeInUseVolumes` to `false` first, then lower the request, and set
+  them back once the storage can expand the volume.
+
+The WAL archiving is failing when the `ContinuousArchiving` condition of the
+`Cluster` is `False`. Only the instances set this condition, each time they
+archive a WAL file, so a failure would stay reported once the archiving
+configuration is removed, if no WAL file is archived again, for example while
+PostgreSQL is stopped by the full disk. The operator therefore ignores the
+condition, without changing it, for a `Cluster` that has no Barman object store
+and no enabled plugin, or that disables the WAL archiving with the
+`cnpg.io/skipWalArchiving` annotation: removing the archiving configuration
+lets `autoGrow` grow the volume again.
+
+The `VolumeAutoGrowStopped` condition turns `False` with the
+`VolumeAutoGrowResumed` reason once no
+volume is in these cases. A refused expansion is reported by the
+`VolumeExpansionRefused` condition, described above, and the same step is
+retried.
+
+`autoGrow` requires `resizeInUseVolumes`, and a `StorageClass` allowing volume
+expansion, preferably online. It reads the filesystem of the volume as the
+instance sees it: with a provisioner backing the volumes with a directory of a
+shared filesystem, such as `local-path` or NFS, that filesystem is not the one
+of the PVC, and its usage does not grow the volume. A full-disk stop still does,
+by one step at each stop and up to `maxSize`: an instance that is stopped
+reports no filesystem to compare with the PVC, so do not enable `autoGrow` with
+such a provisioner.
+
+#### The full-disk stop of an instance
+
+The instance manager exits with code `4` when the volume holding the WAL files
+has no room left for a WAL segment, and names it in the termination message of
+the PostgreSQL container, `/dev/termination-log`, which the kubelet reports in
+`lastState.terminated.message` of the container status:
+
+```json
+{"reason":"DiskFull","volumes":["wal"]}
+```
+
+The volume is named `wal`, or `pgdata` without a WAL volume.
+
+A full `PGDATA` or tablespace volume, with the WAL files on a separate volume,
+does not stop PostgreSQL, and the usage reported by the instance grows it.
+PostgreSQL may still fail to run on such a volume, typically a replica that
+cannot replay, and its instance, restarting in a loop, reports no usage.
+Whenever it exits, for any reason and with its usual exit code, the instance
+manager therefore names the volumes with less than a PostgreSQL block (8kB)
+available, or with no free inode, in the same message:
+
+```json
+{"reason":"DiskFull","volumes":["pgdata","tbs-alpha"]}
+```
+
+The volumes are named `pgdata`, `wal`, and `tbs-` followed by the name of the
+tablespace.
+
+An exit code `4` without such a message, written by an instance manager older
+than this feature, stands for the volume holding the WAL files. With the exit
+code `4` only, the operator does not fail over to another instance, as
+described in ["Disk Full Failure"](instance_manager.md#disk-full-failure).
+
+#### Known limitations
+
+- A resize that stalls in the storage backend leaves `autoGrow` waiting, with
+  no condition on the `Cluster`: the PVC keeps requesting more than its
+  capacity, and no step is taken until it gets it. A resize waiting for a
+  restart of the Pod is reported by the `VolumeResizePending` condition. Some backends limit the
+  number of modifications of a volume, such as AWS EBS, which accepts one
+  modification every six hours.
+- An instance manager older than `autoGrow` reports no usage of its volumes:
+  the usage of its instance is ignored, and only a full WAL volume stopping its
+  PostgreSQL counts. `autoGrow` is fully active once every instance manager is
+  upgraded.
+- Turning `autoGrow` off after it grew a volume leaves the PVCs larger than the
+  size in the `Cluster`: the operator logs `cannot decrease storage
+  requirement` at each reconciliation, and the PVC of a new instance gets the
+  size in the `Cluster`, which may be too small for the data. Set the size in
+  the `Cluster` to the grown size before removing `autoGrow`.
+- [Reducing a volume](#volume-reduction) requires removing its `autoGrow`
+  stanza first: with `autoGrow`, a re-created instance gets the size of the
+  other instances, not the smaller size in the `Cluster`.
+- `autoGrow` keeps growing the volumes while a replica is being created. It
+  does not while the `Cluster` is hibernated, while a switchover or a failover
+  is in progress, or while the primary does not report its status: it resumes
+  with the next complete reconciliation.
+- A new `Cluster` restored from a `VolumeSnapshot` of a grown volume, with a
+  smaller size in its specification, fails to create its PVCs: a PVC cannot be
+  smaller than the snapshot it is restored from. Give the new `Cluster` at least
+  the grown size.
+- When the expansion of a step is refused to some PVCs of a volume, no
+  `VolumeAutoGrow` event is recorded for that volume, even for the PVCs that
+  accepted it: the `VolumeExpansionRefused` condition reports the refusal.
+- Outside of the volume holding the WAL files, a stop of PostgreSQL names only
+  the volumes with less than a PostgreSQL block (8kB) available, or with no
+  free inode: a write failing on a volume with more room left is not named,
+  and grows no volume until the usage reported by the instance reaches the
+  threshold.
+
 ### Re-creating storage
 
 If the storage class doesn't support volume expansion, you can still regenerate
@@ -382,7 +587,8 @@ $ kubectl delete pvc/cluster-example-3 pod/cluster-example-3
     allows it (`.spec.walStorage` for the WAL volumes, the `storage` of each
     tablespace for its volumes) and the one of `.spec.storage` allows it too:
     `resizeInUseVolumes: false` in `.spec.storage` prevents the resize of
-    every volume.
+    every volume. A section with [`autoGrow`](#growing-the-volumes-automatically)
+    follows its own flag only.
     As upstream, a change of `volumeAttributesClassName` is applied only when
     `.spec.storage.pvcTemplate` is set, whatever the `resizeInUseVolumes` flags say.
     The operator then applies to each volume the class in the `pvcTemplate` of

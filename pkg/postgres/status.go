@@ -134,6 +134,10 @@ type PostgresqlStatus struct {
 	//
 	// This field is never populated in the instance manager.
 	IsFenced bool `json:"isFenced,omitempty"`
+
+	// VolumeUsages are the space and the inodes of the filesystem of each
+	// volume of the instance
+	VolumeUsages []VolumeUsage `json:"volumeUsages,omitempty"`
 }
 
 const (
@@ -171,6 +175,18 @@ type VolumeUsage struct {
 
 	// InodesFree is the number of free inodes of the filesystem
 	InodesFree uint64 `json:"inodesFree,omitempty"`
+}
+
+// UsedPercent is the share of the filesystem not available to PostgreSQL,
+// reserved blocks included, from 0 to 100
+func (usage VolumeUsage) UsedPercent() float64 {
+	if usage.TotalBytes == 0 {
+		return 0
+	}
+	if usage.AvailableBytes >= usage.TotalBytes {
+		return 0
+	}
+	return float64(usage.TotalBytes-usage.AvailableBytes) * 100 / float64(usage.TotalBytes)
 }
 
 // PgStatReplication contains the replications of replicas as reported by the primary instance

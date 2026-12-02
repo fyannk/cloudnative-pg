@@ -53,6 +53,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/configuration"
 	"github.com/cloudnative-pg/cloudnative-pg/internal/webhook/guard"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/postgres/hba"
@@ -1962,6 +1963,51 @@ func validateStorageConfigurationSize(
 			"Size not configured. Please add it, or a storage request in the pvcTemplate."))
 	}
 
+	return append(result, validateStorageConfigurationAutoGrow(structPath, storageConfiguration)...)
+}
+
+func validateStorageConfigurationAutoGrow(
+	structPath field.Path,
+	storageConfiguration apiv1.StorageConfiguration,
+) field.ErrorList {
+	autoGrow := storageConfiguration.AutoGrow
+	if autoGrow == nil {
+		return nil
+	}
+
+	var result field.ErrorList
+	autoGrowPath := structPath.Child("autoGrow")
+
+	if !storageConfiguration.ShouldResizeInUseVolumes() {
+		result = append(result, field.Invalid(
+			structPath.Child("resizeInUseVolumes"),
+			false,
+			"autoGrow grows the existing PVCs, it requires resizeInUseVolumes"))
+	}
+
+	maxSize, err := autoGrow.GetMaxSize()
+	switch {
+	case err != nil:
+		result = append(result, field.Invalid(
+			autoGrowPath.Child("maxSize"),
+			autoGrow.MaxSize,
+			"maxSize value isn't valid"))
+	case storageConfiguration.GetSizeOrNil() != nil && maxSize.Cmp(*storageConfiguration.GetSizeOrNil()) < 0:
+		result = append(result, field.Invalid(
+			autoGrowPath.Child("maxSize"),
+			autoGrow.MaxSize,
+			"maxSize can't be smaller than the size"))
+	}
+
+	if size := storageConfiguration.GetSizeOrNil(); size != nil {
+		if _, err := autoGrow.GetStep(*size); err != nil {
+			result = append(result, field.Invalid(
+				autoGrowPath.Child("step"),
+				autoGrow.Step,
+				err.Error()))
+		}
+	}
+
 	return result
 }
 
@@ -2897,7 +2943,36 @@ func (v *ClusterCustomValidator) getAdmissionWarnings(r *apiv1.Cluster) admissio
 	list = append(list, getPrimaryIsolationTimingWarnings(r)...)
 	list = append(list, getSkipEmptyWalArchiveCheckWarnings(r)...)
 	list = append(list, getFailoverQuorumWildcardWarnings(r)...)
-	return append(list, getFailureDomainTopologyWarnings(r)...)
+	list = append(list, getFailureDomainTopologyWarnings(r)...)
+	return append(list, getAutoGrowDisabledWarnings(r)...)
+}
+
+// getAutoGrowDisabledWarnings warns that the autoGrow sections of a Cluster
+// are ignored, when the operator does not grow the volumes
+func getAutoGrowDisabledWarnings(r *apiv1.Cluster) admission.Warnings {
+	if configuration.Current.AutoGrowEnabled {
+		return nil
+	}
+
+	specPath := field.NewPath("spec")
+	var paths []string
+	if r.Spec.StorageConfiguration.AutoGrow != nil {
+		paths = append(paths, specPath.Child("storage", "autoGrow").String())
+	}
+	if r.Spec.WalStorage != nil && r.Spec.WalStorage.AutoGrow != nil {
+		paths = append(paths, specPath.Child("walStorage", "autoGrow").String())
+	}
+	for idx := range r.Spec.Tablespaces {
+		if r.Spec.Tablespaces[idx].Storage.AutoGrow != nil {
+			paths = append(paths, specPath.Child("tablespaces").Index(idx).Child("storage", "autoGrow").String())
+		}
+	}
+	if len(paths) == 0 {
+		return nil
+	}
+	return admission.Warnings{fmt.Sprintf(
+		"%s ignored: this operator does not grow the volumes (AUTOGROW_ENABLED is not true)",
+		strings.Join(paths, ", "))}
 }
 
 func getMonitoringFieldsWarnings(r *apiv1.Cluster) admission.Warnings {

@@ -171,6 +171,7 @@ var _ = Describe("Reconcile resource requests", func() {
 			cli,
 			cluster,
 			[]corev1.PersistentVolumeClaim{},
+			nil,
 		)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(refusals).To(BeEmpty())
@@ -189,6 +190,7 @@ var _ = Describe("Reconcile resource requests", func() {
 			cli,
 			cluster,
 			[]corev1.PersistentVolumeClaim{},
+			nil,
 		)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(refusals).To(BeEmpty())
@@ -719,7 +721,7 @@ var _ = Describe("Reconcile existing PVCs with the storage configuration of thei
 		}
 		cli := fake.NewClientBuilder().WithScheme(scheme.BuildWithAllKnownScheme()).WithObjects(objects...).Build()
 
-		refusals, err := reconcileExistingPVCs(context.Background(), cli, cluster, pvcs)
+		refusals, err := reconcileExistingPVCs(context.Background(), cli, cluster, pvcs, nil)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(refusals).To(BeEmpty())
 
@@ -760,6 +762,14 @@ var _ = Describe("Reconcile existing PVCs with the storage configuration of thei
 			Expect(size(pvcs[utils.PVCRolePgWal])).To(Equal("1Gi"))
 			Expect(size(pvcs[utils.PVCRolePgTablespace])).To(Equal("1Gi"))
 		}
+
+		By("disabling the resize on spec.storage, with autoGrow on walStorage: only the WAL volume is resized")
+		growing := storage(nil)
+		growing.AutoGrow = &apiv1.AutoGrowConfiguration{MaxSize: "5Gi"}
+		pvcs = reconcile(spec(storage(ptr.To(false)), growing, storage(nil)))
+		Expect(size(pvcs[utils.PVCRolePgData])).To(Equal("1Gi"))
+		Expect(size(pvcs[utils.PVCRolePgWal])).To(Equal("2Gi"))
+		Expect(size(pvcs[utils.PVCRolePgTablespace])).To(Equal("1Gi"))
 
 		By("disabling the resize on walStorage only, as the documentation says to re-create the WAL volume")
 		pvcs = reconcile(spec(storage(nil), storage(ptr.To(false)), storage(nil)))
@@ -805,7 +815,7 @@ var _ = Describe("a leftover WAL PVC of a cluster without walStorage", func() {
 			Labels: map[string]string{utils.PvcRoleLabelName: string(utils.PVCRolePgWal)},
 		}}}
 
-		refusals, err := reconcileExistingPVCs(ctx, nil, cluster, pvcs)
+		refusals, err := reconcileExistingPVCs(ctx, nil, cluster, pvcs, nil)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(refusals).To(BeEmpty())
 	})

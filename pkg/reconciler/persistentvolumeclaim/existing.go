@@ -27,6 +27,7 @@ import (
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	corev1 "k8s.io/api/core/v1"
 	apierrs "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -44,12 +45,15 @@ type reconciliationUnit func(
 
 // reconcileExistingPVCs align the existing pvcs to the desired state. A PVC
 // whose expansion the API server refuses does not stop the loop: the refusals
-// are returned, so that every PVC is attempted and reported.
+// are returned, so that every PVC is attempted and reported. The volumes in
+// sizes, the ones with autoGrow, are resized to the size given there instead
+// of the one in the specification.
 func reconcileExistingPVCs(
 	ctx context.Context,
 	c client.Client,
 	cluster *apiv1.Cluster,
 	pvcs []corev1.PersistentVolumeClaim,
+	sizes map[pvcGroup]resource.Quantity,
 ) ([]*volumeExpansionRefusal, error) {
 	if len(pvcs) == 0 {
 		return nil, nil
@@ -57,7 +61,7 @@ func reconcileExistingPVCs(
 
 	// nothing can apply: the storage sections are not even looked up, as a
 	// leftover PVC may have lost its own
-	if !cluster.ShouldResizeInUseVolumes() &&
+	if !cluster.ShouldResizeInUseVolumes() && !HasAutoGrow(cluster) &&
 		cluster.Spec.StorageConfiguration.PersistentVolumeClaimTemplate == nil {
 		return nil, nil
 	}
@@ -87,6 +91,10 @@ func reconcileExistingPVCs(
 			return nil, err
 		}
 
+		if size, ok := sizes[pvcGroupFromLabels(pvc.Labels)]; ok {
+			storageConfiguration.Size = size.String()
+		}
+
 		for _, reconciler := range getReconciliationUnits(cluster, &storageConfiguration) {
 			err := reconciler(ctx, c, &storageConfiguration, pvc)
 			var refusal *volumeExpansionRefusal
@@ -106,15 +114,18 @@ func reconcileExistingPVCs(
 // getReconciliationUnits returns the reconciliation units enabled by the
 // storage configuration of a PVC role. A PVC is resized when the section of
 // its own role allows it, and the one of PGDATA, `.spec.storage`, too: disabling
-// the resize there freezes every volume. The volume attributes class is
-// reconciled only when the section of PGDATA has a PVC template.
+// the resize there freezes every volume. A section with autoGrow asks for
+// the resize of its volumes, and only its own flag counts. The volume
+// attributes class is reconciled only when the section of PGDATA has a PVC
+// template.
 func getReconciliationUnits(
 	cluster *apiv1.Cluster,
 	storageConfiguration *apiv1.StorageConfiguration,
 ) []reconciliationUnit {
 	var reconciliationUnits []reconciliationUnit
 
-	if storageConfiguration.ShouldResizeInUseVolumes() && cluster.ShouldResizeInUseVolumes() {
+	if storageConfiguration.ShouldResizeInUseVolumes() &&
+		(storageConfiguration.GetEffectiveAutoGrow() != nil || cluster.ShouldResizeInUseVolumes()) {
 		reconciliationUnits = append(reconciliationUnits, reconcilePVCQuantity)
 	}
 	if cluster.Spec.StorageConfiguration.PersistentVolumeClaimTemplate != nil {
@@ -161,6 +172,16 @@ func reconcilePVCQuantity(
 		return ErrorInvalidSize
 	}
 	currentSize := pvc.Spec.Resources.Requests["storage"]
+
+	// the API server refuses to change the request of a PVC not bound to a
+	// volume yet: it is resized once bound
+	if pvc.Status.Phase == corev1.ClaimPending {
+		if !currentSize.Equal(*parsedSize) {
+			contextLogger.Debug("PVC not bound yet, its storage requirement is changed once bound",
+				"pvcName", pvc.Name, "from", currentSize, "to", parsedSize)
+		}
+		return nil
+	}
 
 	switch currentSize.AsDec().Cmp(parsedSize.AsDec()) {
 	case 0:

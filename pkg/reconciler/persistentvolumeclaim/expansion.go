@@ -192,12 +192,31 @@ func reportVolumeExpansion(
 			Message: "Every PVC accepts the size requested by the cluster",
 		}
 	}
+	return setReportedCondition(ctx, c, recorder, cluster, existing, condition, sameRefusals)
+}
+
+// setReportedCondition stores a condition reporting a problem of the cluster,
+// and records an Event when it changes: a Warning one while the problem
+// lasts, a Normal one once it is over. The messages are compared with
+// sameMessage when given, otherwise they must be equal.
+func setReportedCondition(
+	ctx context.Context,
+	c client.Client,
+	recorder record.EventRecorder,
+	cluster *apiv1.Cluster,
+	existing *metav1.Condition,
+	condition metav1.Condition,
+	sameMessage func(a, b string) bool,
+) error {
 	condition.ObservedGeneration = cluster.Generation
 
+	if sameMessage == nil {
+		sameMessage = func(a, b string) bool { return a == b }
+	}
 	changed := existing == nil ||
 		existing.Status != condition.Status ||
 		existing.Reason != condition.Reason ||
-		!sameRefusals(existing.Message, condition.Message)
+		!sameMessage(existing.Message, condition.Message)
 
 	if err := resourcestatus.PatchConditionsWithOptimisticLock(ctx, c, cluster, condition); err != nil {
 		return err
@@ -210,10 +229,10 @@ func reportVolumeExpansion(
 	contextLogger := log.FromContext(ctx).WithValues(
 		"condition", condition.Type, "reason", condition.Reason, "message", condition.Message)
 	if condition.Status == metav1.ConditionTrue {
-		contextLogger.Warning("Volume expansion refused")
+		contextLogger.Warning("Cluster condition reports a problem")
 		recorder.Event(cluster, corev1.EventTypeWarning, condition.Reason, condition.Message)
 	} else {
-		contextLogger.Info("Volume expansion accepted again")
+		contextLogger.Info("Cluster condition reports the problem is over")
 		recorder.Event(cluster, corev1.EventTypeNormal, condition.Reason, condition.Message)
 	}
 

@@ -45,6 +45,7 @@ The operator looks for the following environment variables to be defined in the 
 
 Name | Description
 ---- | -----------
+`AUTOGROW_ENABLED` | When set to `true`, the operator grows the volumes whose storage section has `autoGrow` (see [Growing the volumes automatically](storage.md#growing-the-volumes-automatically)). Default is `false`, as upstream: the `autoGrow` sections are accepted with an admission warning and ignored, and new PVCs are created at the size in the `Cluster`.
 `CERTIFICATE_DURATION` | Determines the lifetime of the generated certificates in days. Default is 90.
 `CLUSTERS_ROLLOUT_DELAY` | The duration (in seconds) to wait between the roll-outs of different clusters during an operator upgrade. This setting controls the timing of upgrades across clusters, spreading them out to reduce system impact. The default value is `0` which means no delay between PostgreSQL cluster upgrades.
 `CREATE_ANY_SERVICE` | When set to `true`, will create `-any` service for the cluster. Default is `false`

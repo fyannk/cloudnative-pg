@@ -38,6 +38,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/configuration"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
 	"github.com/cloudnative-pg/cloudnative-pg/pkg/versions"
 
@@ -4408,6 +4409,51 @@ var _ = Describe("Storage configuration validation", func() {
 	})
 })
 
+var _ = Describe("autoGrow validation", func() {
+	storage := func(autoGrow *apiv1.AutoGrowConfiguration) apiv1.StorageConfiguration {
+		return apiv1.StorageConfiguration{Size: "10Gi", AutoGrow: autoGrow}
+	}
+
+	It("accepts a storage configuration without autoGrow or with a valid one", func() {
+		Expect(validateStorageConfigurationAutoGrow(*field.NewPath("spec", "storage"), storage(nil))).To(BeEmpty())
+		Expect(validateStorageConfigurationAutoGrow(*field.NewPath("spec", "storage"), storage(
+			&apiv1.AutoGrowConfiguration{MaxSize: "10Gi", Step: "5Gi"}))).To(BeEmpty())
+	})
+
+	DescribeTable("refuses an invalid autoGrow",
+		func(configuration apiv1.StorageConfiguration, path string) {
+			result := validateStorageConfigurationAutoGrow(*field.NewPath("spec", "walStorage"), configuration)
+			Expect(result).To(HaveLen(1))
+			Expect(result[0].Field).To(Equal(path))
+		},
+		Entry("an invalid maxSize",
+			storage(&apiv1.AutoGrowConfiguration{MaxSize: "lots"}), "spec.walStorage.autoGrow.maxSize"),
+		Entry("a maxSize below the size",
+			storage(&apiv1.AutoGrowConfiguration{MaxSize: "5Gi"}), "spec.walStorage.autoGrow.maxSize"),
+		Entry("an invalid step",
+			storage(&apiv1.AutoGrowConfiguration{MaxSize: "20Gi", Step: "200%"}), "spec.walStorage.autoGrow.step"),
+		Entry("resizeInUseVolumes disabled",
+			apiv1.StorageConfiguration{
+				Size:               "10Gi",
+				ResizeInUseVolumes: ptr.To(false),
+				AutoGrow:           &apiv1.AutoGrowConfiguration{MaxSize: "20Gi"},
+			}, "spec.walStorage.resizeInUseVolumes"),
+	)
+
+	It("validates autoGrow in every storage section", func() {
+		v := &ClusterCustomValidator{}
+		invalid := &apiv1.AutoGrowConfiguration{MaxSize: "1Gi"}
+		cluster := &apiv1.Cluster{Spec: apiv1.ClusterSpec{
+			StorageConfiguration: storage(invalid),
+			WalStorage:           ptr.To(storage(invalid)),
+			Tablespaces:          []apiv1.TablespaceConfiguration{{Name: "alpha", Storage: storage(invalid)}},
+		}}
+		Expect(v.validateStorageSize(cluster)).To(HaveLen(1))
+		Expect(v.validateWalStorageSize(cluster)).To(HaveLen(1))
+		Expect(v.validateTablespaceStorageSize(cluster)).To(HaveLen(1))
+	})
+})
+
 var _ = Describe("Ephemeral volume configuration validation", func() {
 	var v *ClusterCustomValidator
 	BeforeEach(func() {
@@ -7738,5 +7784,38 @@ var _ = Describe("pg_basebackup tablespaceMapping validation", func() {
 		Expect(result).To(HaveLen(1))
 		Expect(result[0].Type).To(Equal(field.ErrorTypeDuplicate))
 		Expect(result[0].Field).To(Equal("spec.bootstrap.pg_basebackup.tablespaceMapping[1].sourceLocation"))
+	})
+})
+
+var _ = Describe("getAutoGrowDisabledWarnings", func() {
+	withAutoGrow := func() *apiv1.Cluster {
+		return &apiv1.Cluster{Spec: apiv1.ClusterSpec{
+			StorageConfiguration: apiv1.StorageConfiguration{Size: "1Gi", AutoGrow: &apiv1.AutoGrowConfiguration{}},
+			WalStorage:           &apiv1.StorageConfiguration{Size: "1Gi"},
+			Tablespaces: []apiv1.TablespaceConfiguration{{
+				Name:    "ts",
+				Storage: apiv1.StorageConfiguration{Size: "1Gi", AutoGrow: &apiv1.AutoGrowConfiguration{}},
+			}},
+		}}
+	}
+	enable := func(enabled bool) {
+		previous := configuration.Current.AutoGrowEnabled
+		configuration.Current.AutoGrowEnabled = enabled
+		DeferCleanup(func() { configuration.Current.AutoGrowEnabled = previous })
+	}
+
+	It("names the ignored autoGrow sections when the operator does not grow the volumes", func() {
+		enable(false)
+		warnings := getAutoGrowDisabledWarnings(withAutoGrow())
+		Expect(warnings).To(HaveLen(1))
+		Expect(warnings[0]).To(ContainSubstring("spec.storage.autoGrow, spec.tablespaces[0].storage.autoGrow ignored"))
+		Expect(warnings[0]).To(ContainSubstring("AUTOGROW_ENABLED"))
+	})
+
+	It("says nothing when the operator grows the volumes, or without autoGrow", func() {
+		enable(true)
+		Expect(getAutoGrowDisabledWarnings(withAutoGrow())).To(BeEmpty())
+		enable(false)
+		Expect(getAutoGrowDisabledWarnings(&apiv1.Cluster{})).To(BeEmpty())
 	})
 })

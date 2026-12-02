@@ -106,6 +106,12 @@ var _ = Describe("volume usage", func() {
 			Volume: "pgdata", TotalBytes: 409600, AvailableBytes: 409600,
 		}))
 	})
+
+	It("names the volume holding the WAL files", func() {
+		Expect(GetWALVolumeName(paths)).To(Equal("pgdata"))
+		Expect(os.Mkdir(paths.WalVolume, 0o700)).To(Succeed())
+		Expect(GetWALVolumeName(paths)).To(Equal("wal"))
+	})
 })
 
 var _ = Describe("reading the filesystems with a timeout", func() {

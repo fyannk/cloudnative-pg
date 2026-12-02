@@ -220,6 +220,12 @@ const (
 	// The status can be "initializing", "ready" or "detached"
 	PVCStatusAnnotationName = MetadataNamespace + "/pvcStatus"
 
+	// AutoGrowLastTerminationAnnotationName is the name of the annotation
+	// recording, on a PVC, the last termination of the PostgreSQL container of
+	// its instance for a full volume that autoGrow handled, by the time the
+	// container finished: each such termination grows the volume at most once
+	AutoGrowLastTerminationAnnotationName = MetadataNamespace + "/autoGrowLastTermination"
+
 	// BootstrapPendingAnnotationName is the name of the annotation the operator
 	// sets to "true" on an instance Pod created with the bootstrap init
 	// container, and removes once that container has terminated successfully.
