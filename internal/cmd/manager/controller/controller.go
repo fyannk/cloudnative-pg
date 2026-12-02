@@ -170,11 +170,6 @@ func RunController(
 
 	logOperatorNamespace(conf.DiscoverOperatorNamespace(configuration.ServiceAccountNamespaceFile), conf)
 
-	if err := validateOperatorIdentity(conf); err != nil {
-		setupLog.Error(err, "invalid operator identity")
-		return err
-	}
-
 	// kubeClient is the Kubernetes client used during the initialization of
 	// the operator, before the manager and its cache exist
 	kubeClient, err := client.New(ctrl.GetConfigOrDie(), client.Options{Scheme: scheme})
@@ -690,8 +685,8 @@ func checkLoadedConfiguration(conf *configuration.Data) error {
 	}
 
 	setupLog.Info("Operator configuration loaded", "configuration", conf)
-	// The identity is validated again: it may come from the operator
-	// ConfigMap or Secret, loaded since the first validation
+	// The identity is validated once loaded: it may come from the operator
+	// ConfigMap or Secret
 	if err := errors.Join(
 		validateOperatorIdentity(conf),
 		conf.ValidateNodeStatusUnavailablePolicy(),
