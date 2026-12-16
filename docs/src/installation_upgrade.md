@@ -14,12 +14,12 @@ title: Installation and upgrades
 The operator can be installed like any other resource in Kubernetes,
 through a YAML manifest applied via `kubectl`.
 
-You can install the [operator manifest](https://github.com/fyannk/cloudnative-pg/releases/download/v1.30.2-2/cnpg-1.30.2-2.yaml)
+You can install the [operator manifest](https://github.com/fyannk/cloudnative-pg/releases/download/v1.30.3-1/cnpg-1.30.3-1.yaml)
 of this [unofficial fork build](#unofficial-fork-builds) as follows:
 
 ```sh
 kubectl apply --server-side -f \
-  https://github.com/fyannk/cloudnative-pg/releases/download/v1.30.2-2/cnpg-1.30.2-2.yaml
+  https://github.com/fyannk/cloudnative-pg/releases/download/v1.30.3-1/cnpg-1.30.3-1.yaml
 ```
 
 You can verify that with:
@@ -116,8 +116,8 @@ version of CloudNativePG, available through the
 
 The releases of this fork are not CloudNativePG releases. Each one is named
 after the upstream version it is based on, followed by its own sequence
-number: `1.30.2-1`, `1.30.2-2`, and so on. In semantic versioning, the
-suffix makes it a pre-release, which sorts *below* the upstream `1.30.2`:
+number: `1.30.3-1`, `1.30.3-2`, and so on. In semantic versioning, the
+suffix makes it a pre-release, which sorts *below* the upstream `1.30.3`:
 
 - the OLM bundle and catalog of the fork have a package of their own,
   `cloudnative-pg-fyannk`, so OLM never upgrades one operator to the other. The
@@ -131,7 +131,7 @@ suffix makes it a pre-release, which sorts *below* the upstream `1.30.2`:
   manifests explicitly, or restrict such tools to the fork versions;
 - the `kubectl-cnpg` `rpm` and `deb` packages of the fork have the same name as
   the upstream ones, and a package manager replaces them with the upstream
-  `1.30.2`. Use the `tar.gz` archive, or hold the package.
+  `1.30.3`. Use the `tar.gz` archive, or hold the package.
 
 What the fork changes, with and without new settings, and how to replace an
 upstream operator or go back to it, is described in

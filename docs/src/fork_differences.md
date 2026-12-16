@@ -8,10 +8,10 @@ title: Differences from CloudNativePG
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 
 This build is an [unofficial fork](installation_upgrade.md#unofficial-fork-builds)
-of CloudNativePG 1.30.2. It uses the same object names, needs no permission
+of CloudNativePG 1.30.3. It uses the same object names, needs no permission
 the upstream release manifest does not grant, and accepts the same manifests
 except in the cases of [What is stricter than upstream](#what-is-stricter-than-upstream).
-Its release manifest can replace the one of an upstream 1.30.2 operator in
+Its release manifest can replace the one of an upstream 1.30.3 operator in
 place; the Helm chart and the upstream OLM package cannot be moved to it that
 way, see [Unofficial fork builds](installation_upgrade.md#unofficial-fork-builds).
 This page lists what behaves differently from upstream, starting with what
@@ -113,7 +113,7 @@ found missing at startup is disabled as its setting would:
 | Standard five-field cron schedules | `SCHEDULED_BACKUP_CRON_FORMAT`: see [Cron schedule](backup.md#cron-schedule) |
 | External webhook certificate, named webhook configurations, several operators in one namespace | `WEBHOOK_CERT_DIR`, `OPERATOR_DEPLOYMENT_NAME` and the related settings: see [Webhook certificates and configurations](operator_conf.md#webhook-certificates-and-configurations) |
 
-## Replacing an upstream 1.30.2 operator
+## Replacing an upstream 1.30.3 operator
 
 These steps apply to an installation made with the release manifest.
 
